@@ -7,12 +7,14 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
-use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines};
+use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines, label_color};
 use crate::db::Side;
 use crate::review::LineComment;
 
 /// Pages of 100 read at most, for diffs and discussions
 const MAX_PAGES: usize = 30;
+/// Pages of 100 merge requests read at most per list: past that the list says it is cut
+const MAX_LIST_PAGES: usize = 3;
 
 fn error(message: impl Into<String>) -> AppError {
     AppError::new("forge", message)
@@ -52,10 +54,21 @@ fn repo_of(mr: &Value) -> Option<String> {
     Some(repo.to_string())
 }
 
-fn summaries(connector: &str, list: &Value) -> Vec<PrSummary> {
-    list.as_array()
+/// A merge request's labels: names alone, or with their colour when the list was asked for details
+fn labels_of(mr: &Value) -> Vec<Label> {
+    mr["labels"]
+        .as_array()
         .into_iter()
         .flatten()
+        .filter_map(|l| match l.as_str() {
+            Some(name) => Some(Label { name: name.to_string(), color: None }),
+            None => Some(Label { name: l["name"].as_str()?.to_string(), color: l["color"].as_str().and_then(label_color) }),
+        })
+        .collect()
+}
+
+fn summaries(connector: &str, list: &[Value]) -> Vec<PrSummary> {
+    list.iter()
         .filter_map(|mr| {
             Some(PrSummary {
                 connector: connector.to_string(),
@@ -68,6 +81,10 @@ fn summaries(connector: &str, list: &Value) -> Vec<PrSummary> {
                 state: state_of(mr["state"].as_str().unwrap_or("opened")).to_string(),
                 url: mr["web_url"].as_str()?.to_string(),
                 comments: mr["user_notes_count"].as_u64().unwrap_or(0),
+                created_at: text(&mr["created_at"]),
+                labels: labels_of(mr),
+                // Only when the list says: GitLab gives the pipeline on a merge request read alone
+                checks: checks_of(mr["head_pipeline"]["status"].as_str().or(mr["pipeline"]["status"].as_str())),
             })
         })
         .collect()
@@ -75,7 +92,7 @@ fn summaries(connector: &str, list: &Value) -> Vec<PrSummary> {
 
 /// The query behind each tab: merge requests you review, your own, and the ones you reviewed that are merged
 fn tab_query(tab: &str, login: &str) -> Result<String> {
-    let base = "order_by=updated_at&sort=desc&per_page=50";
+    let base = "order_by=updated_at&sort=desc&with_labels_details=true";
     // A username is letters, digits, `-_.`: safe in a query
     if login.is_empty() || !login.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
         return Err(error("The connector's username is unusual: add it again"));
@@ -88,9 +105,67 @@ fn tab_query(tab: &str, login: &str) -> Result<String> {
     })
 }
 
-pub async fn list(api: &Api<'_>, tab: &str) -> Result<Vec<PrSummary>> {
-    let path = tab_query(tab, &api.connector.login)?;
-    Ok(summaries(&api.connector.id, &api.get(&path).await?.body))
+/// A list, page after page until it is all read or `MAX_LIST_PAGES` are, with the total GitLab gives. Asked afresh
+/// each time: the pages left come in headers. A page that fails after the first leaves what was read, said to be cut.
+async fn listed(api: &Api<'_>, path: &str) -> Result<Listed> {
+    let mut found = Listed::default();
+    let mut page = 1;
+    for read in 0..MAX_LIST_PAGES {
+        let answer = match api.get_fresh(&format!("{path}&per_page=100&page={page}")).await {
+            Ok(answer) => answer,
+            Err(e) if read > 0 => {
+                found.warnings.push(format!("The list stops early: {}", e.message));
+                found.cut = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let header = |name: &str| answer.headers.get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+        found.items.extend(summaries(&api.connector.id, answer.body.as_array().map(Vec::as_slice).unwrap_or_default()));
+        // GitLab leaves the total out of very long lists
+        found.total = header("x-total").unwrap_or(found.items.len() as u64);
+        match header("x-next-page") {
+            Some(next) if next > page => {
+                page = next;
+                found.cut = true;
+            }
+            _ => {
+                found.cut = false;
+                break;
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A tab of the list, latest first. `all`: the open merge requests of `repos`, a few projects at a time; one that
+/// can't be read is named and the others still show.
+pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> {
+    if tab != "all" {
+        return listed(api, &tab_query(tab, &api.connector.login)?).await;
+    }
+    let mut all = Listed::default();
+    let mut failed = 0;
+    let mut first_error = None;
+    for chunk in repos.chunks(REPOS_AT_ONCE) {
+        let paths: Vec<String> =
+            chunk.iter().map(|repo| format!("/projects/{}/merge_requests?state=opened&order_by=updated_at&sort=desc&with_labels_details=true", project(repo))).collect();
+        let results = futures_util::future::join_all(paths.iter().map(|path| listed(api, path))).await;
+        for (repo, result) in chunk.iter().zip(results) {
+            match result {
+                Ok(found) => all.add(found),
+                Err(e) => {
+                    failed += 1;
+                    all.warnings.push(format!("{repo} couldn't be read: {}", e.message));
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    match first_error {
+        Some(e) if failed == repos.len() => Err(e),
+        _ => Ok(all),
+    }
 }
 
 /// Every page of a list, while GitLab says there is a next one
@@ -98,7 +173,7 @@ async fn all_pages(api: &Api<'_>, path: &str) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     let mut page = 1;
     for _ in 0..MAX_PAGES {
-        let answer = api.get(&format!("{path}{}per_page=100&page={page}", if path.contains('?') { "&" } else { "?" })).await?;
+        let answer = api.get_fresh(&format!("{path}{}per_page=100&page={page}", if path.contains('?') { "&" } else { "?" })).await?;
         items.extend(answer.body.as_array().cloned().unwrap_or_default());
         let next = answer.headers.get("x-next-page").and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok());
         match next {
@@ -353,13 +428,16 @@ mod tests {
     #[test]
     fn reads_merge_requests_into_the_list() {
         let list = json!([
-            { "iid": 12, "title": "Bump chart", "author": { "username": "ana" }, "updated_at": "u", "draft": true, "state": "opened",
+            { "iid": 12, "title": "Bump chart", "author": { "username": "ana" }, "updated_at": "u", "created_at": "c", "draft": true, "state": "opened",
+              "labels": [ { "name": "infra", "color": "#428BCA" }, "plain" ], "head_pipeline": { "status": "failed" },
               "web_url": "https://gitlab.acme.net/team/infra/charts/-/merge_requests/12", "user_notes_count": 4,
               "references": { "full": "team/infra/charts!12" } },
             { "iid": 3, "title": "Odd", "state": "merged", "web_url": "x", "references": { "full": "../x!3" } }
         ]);
-        let items = summaries("c2", &list);
+        let items = summaries("c2", list.as_array().unwrap());
         assert_eq!(items.len(), 1);
+        assert_eq!(items[0].labels, vec![Label { name: "infra".into(), color: Some("#428bca".into()) }, Label { name: "plain".into(), color: None }]);
+        assert_eq!((items[0].created_at.as_str(), items[0].checks.as_deref()), ("c", Some("FAILURE")));
         assert_eq!((items[0].repo.as_str(), items[0].number, items[0].state.as_str()), ("team/infra/charts", 12, "open"));
         assert!(items[0].draft);
         assert!(tab_query("review", "luc").unwrap().contains("reviewer_username=luc"));

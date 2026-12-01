@@ -213,26 +213,49 @@ fn forget_token(id: &str) -> Result<()> {
     }
 }
 
-/// What each host answered before, by connector and URL, with its ETag: a 304 costs nothing against GitHub's rate limit.
+/// An answer bigger than this isn't kept: a page of a repository's pull requests can weigh megabytes
+const CACHE_ENTRY: usize = 400_000;
+/// Past this much kept in all, the cache is emptied
+const CACHE_TOTAL: usize = 40_000_000;
+
 #[derive(Default)]
-pub struct Cache(Mutex<HashMap<String, (String, Value)>>);
+struct Cached {
+    /// By connector and URL: the ETag, the answer, and its size as it came
+    entries: HashMap<String, (String, Value, usize)>,
+    bytes: usize,
+}
+
+/// What each host answered before, by connector and URL, with its ETag: a 304 costs nothing against GitHub's rate limit.
+/// Bounded in size, so long lists polled every few minutes don't pile up in memory.
+#[derive(Default)]
+pub struct Cache(Mutex<Cached>);
 
 impl Cache {
     fn get(&self, key: &str) -> Option<(String, Value)> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(key).cloned()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).entries.get(key).map(|(etag, value, _)| (etag.clone(), value.clone()))
     }
 
-    fn keep(&self, key: &str, etag: String, value: &Value) {
+    fn keep(&self, key: &str, etag: String, value: &Value, size: usize) {
         let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() > 300 {
-            cache.clear();
+        if let Some((_, _, old)) = cache.entries.remove(key) {
+            cache.bytes -= old;
         }
-        cache.insert(key.to_string(), (etag, value.clone()));
+        if size > CACHE_ENTRY {
+            return;
+        }
+        if cache.bytes + size > CACHE_TOTAL {
+            cache.entries.clear();
+            cache.bytes = 0;
+        }
+        cache.entries.insert(key.to_string(), (etag, value.clone(), size));
+        cache.bytes += size;
     }
 
     fn forget(&self, connector: &str) {
         let prefix = format!("{connector} ");
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).retain(|k, _| !k.starts_with(&prefix));
+        let mut cache = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        cache.entries.retain(|k, _| !k.starts_with(&prefix));
+        cache.bytes = cache.entries.values().map(|(_, _, size)| size).sum();
     }
 }
 
@@ -268,6 +291,13 @@ impl Api<'_> {
 
     /// A request to `url`, which must start with the connector's API address: the token goes nowhere else.
     pub async fn send(&self, method: Method, url: &str, body: Option<&Value>) -> Result<Answer> {
+        self.send_with(method, url, body, true).await
+    }
+
+    /// `cached`: whether a GET may be answered from what the host said before (a 304). Not for GitLab's paged lists,
+    /// whose page count comes in headers a 304 may not carry.
+    async fn send_with(&self, method: Method, url: &str, body: Option<&Value>, cached: bool) -> Result<Answer> {
+        let cacheable = cached && method == Method::GET;
         let api = self.connector.api();
         let graphql = self.connector.graphql();
         if !(url.starts_with(&format!("{api}/")) || url == graphql) {
@@ -287,7 +317,7 @@ impl Api<'_> {
             Kind::Gitlab => request,
         };
         let cache_key = format!("{} {url}", self.connector.id);
-        let cached = if method == Method::GET { self.cache.get(&cache_key) } else { None };
+        let cached = if cacheable { self.cache.get(&cache_key) } else { None };
         if let Some((etag, _)) = &cached {
             request = request.header(IF_NONE_MATCH, etag);
         }
@@ -302,20 +332,26 @@ impl Api<'_> {
         {
             return Ok(Answer { body: value, headers });
         }
-        let value: Value = response.json().await.unwrap_or(Value::Null);
+        let bytes = response.bytes().await.map_err(|e| self.network(e))?;
+        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         if !status.is_success() {
             return Err(self.refusal(status, &headers, &value));
         }
-        if method == Method::GET
+        if cacheable
             && let Some(etag) = headers.get(ETAG).and_then(|v| v.to_str().ok())
         {
-            self.cache.keep(&cache_key, etag.to_string(), &value);
+            self.cache.keep(&cache_key, etag.to_string(), &value, bytes.len());
         }
         Ok(Answer { body: value, headers })
     }
 
     pub async fn get(&self, path: &str) -> Result<Answer> {
         self.send(Method::GET, &format!("{}{path}", self.connector.api()), None).await
+    }
+
+    /// A GET whose answer is always the host's own, headers included
+    pub async fn get_fresh(&self, path: &str) -> Result<Answer> {
+        self.send_with(Method::GET, &format!("{}{path}", self.connector.api()), None, false).await
     }
 
     /// Why the host refused a call, in words: a token it doesn't take, the rate limit, or a permission the token lacks.
@@ -418,7 +454,54 @@ pub struct PrSummary {
     pub state: String,
     pub url: String,
     pub comments: u64,
+    pub created_at: String,
+    pub labels: Vec<Label>,
+    /// The head commit's checks, when the list itself says (GitLab's pipeline); GitHub's come from `pr_checks`
+    pub checks: Option<String>,
 }
+
+/// A label (a tag) on a pull request
+#[derive(Serialize, Debug, PartialEq, Clone)]
+pub struct Label {
+    pub name: String,
+    /// `#rrggbb`, or none when the host gave nothing usable
+    pub color: Option<String>,
+}
+
+/// A label's colour as `#rrggbb`: it ends up in a style, so six hexadecimal digits and nothing else
+pub fn label_color(raw: &str) -> Option<String> {
+    let hex = raw.trim().trim_start_matches('#');
+    (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| format!("#{}", hex.to_ascii_lowercase()))
+}
+
+/// What a list call found: the pull requests read, and how many the host says there are in all
+#[derive(Default, Debug)]
+pub struct Listed {
+    pub items: Vec<PrSummary>,
+    pub total: u64,
+    /// The host has more than was read
+    pub cut: bool,
+    /// What couldn't be read, the rest being there (a repository, a page)
+    pub warnings: Vec<String>,
+}
+
+impl Listed {
+    /// Adds what another call found
+    pub fn add(&mut self, other: Listed) {
+        self.total += other.total;
+        self.cut |= other.cut;
+        self.items.extend(other.items);
+        self.warnings.extend(other.warnings);
+    }
+}
+
+/// How many repositories "All" reads at once
+pub const REPOS_AT_ONCE: usize = 5;
+
+/// The most repositories "All" asks about, per connector
+const MAX_REPOS: usize = 30;
+/// The most pull requests whose checks are asked for at once
+const MAX_CHECKS: usize = 300;
 
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -652,36 +735,110 @@ pub fn connector_remove(cache: tauri::State<'_, Cache>, db: tauri::State<'_, Db>
 pub struct ListPart {
     connector: String,
     items: Vec<PrSummary>,
+    /// How many the host says there are, when it says
+    total: u64,
+    /// The host has more than `items`: the list was cut
+    cut: bool,
+    /// What couldn't be read, the rest being there
+    warnings: Vec<String>,
     error: Option<AppError>,
 }
 
-/// A tab of the list (`review`, `mine`, `done`), from every connector at once, latest first per connector.
+/// The repositories asked about, checked: plain paths only, each once, and the first `MAX_REPOS` of them; with how
+/// many were left out for being too many
+fn checked_repos(kind: Kind, repos: Option<&Vec<String>>) -> (Vec<String>, usize) {
+    let mut out: Vec<String> = Vec::new();
+    for repo in repos.into_iter().flatten() {
+        if check_repo(kind, repo).is_ok() && !out.iter().any(|r| r.eq_ignore_ascii_case(repo)) {
+            out.push(repo.clone());
+        }
+    }
+    let left_out = out.len().saturating_sub(MAX_REPOS);
+    out.truncate(MAX_REPOS);
+    (out, left_out)
+}
+
+/// A pull request read twice (it moved up between two pages) is kept once
+fn once(items: Vec<PrSummary>) -> Vec<PrSummary> {
+    let mut seen = std::collections::HashSet::new();
+    items.into_iter().filter(|pr| seen.insert((pr.repo.to_ascii_lowercase(), pr.number))).collect()
+}
+
+/// A tab of the list, from every connector at once: `review`, `mine`, `done`, or `all`, every open pull request of the
+/// repositories given per connector (`{connectorId: [repo]}`).
 #[tauri::command]
-pub async fn pr_list(http: tauri::State<'_, reqwest::Client>, cache: tauri::State<'_, Cache>, db: tauri::State<'_, Db>, tab: String) -> Result<Vec<ListPart>> {
-    if !["review", "mine", "done"].contains(&tab.as_str()) {
+pub async fn pr_list(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    tab: String,
+    repos: Option<HashMap<String, Vec<String>>>,
+) -> Result<Vec<ListPart>> {
+    if !["review", "mine", "done", "all"].contains(&tab.as_str()) {
         return Err(AppError::invalid("Unknown list"));
     }
     let connectors = db.connectors()?;
     let parts = connectors.iter().map(|connector| {
         let (http, cache, tab) = (&*http, &*cache, tab.as_str());
+        let (repos, left_out) = checked_repos(connector.kind, repos.as_ref().and_then(|r| r.get(&connector.id)));
         async move {
             let result = async {
+                if tab == "all" && repos.is_empty() {
+                    return Ok(Listed::default());
+                }
                 let token = token_of(&connector.id)?;
                 let api = Api { http, cache, connector, token: &token };
                 match connector.kind {
-                    Kind::Github => crate::github::list(&api, tab).await,
-                    Kind::Gitlab => crate::gitlab::list(&api, tab).await,
+                    Kind::Github => crate::github::list(&api, tab, &repos).await,
+                    Kind::Gitlab => crate::gitlab::list(&api, tab, &repos).await,
                 }
             }
             .await;
             match result {
-                Ok(items) => ListPart { connector: connector.id.clone(), items, error: None },
-                Err(e) => ListPart { connector: connector.id.clone(), items: Vec::new(), error: Some(e) },
+                Ok(mut found) => {
+                    if tab == "all" && left_out > 0 {
+                        found.warnings.push(format!("Only {MAX_REPOS} repositories are listed: {left_out} more are followed"));
+                    }
+                    let items = once(found.items);
+                    ListPart { connector: connector.id.clone(), total: found.total.max(items.len() as u64), items, cut: found.cut, warnings: found.warnings, error: None }
+                }
+                Err(e) => ListPart { connector: connector.id.clone(), items: Vec::new(), total: 0, cut: false, warnings: Vec::new(), error: Some(e) },
             }
         }
     });
     // Together: one slow host doesn't hold the others back
     Ok(futures_util::future::join_all(parts).await)
+}
+
+#[derive(Deserialize)]
+pub struct PrKey {
+    repo: String,
+    number: u64,
+}
+
+/// The checks (CI) of pull requests of one connector, by `repo#number`: `SUCCESS`, `FAILURE`, `PENDING`, `ERROR`,
+/// `EXPECTED`. Asked apart from the list, so a host that doesn't answer it leaves the list as it is. A pull request
+/// without checks isn't in the answer.
+#[tauri::command]
+pub async fn pr_checks(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    connector: String,
+    prs: Vec<PrKey>,
+) -> Result<HashMap<String, String>> {
+    let connector = db.connector(&connector)?.ok_or_else(|| AppError::new("notFound", "This connector was removed"))?;
+    let prs: Vec<(String, u64)> = prs.into_iter().filter(|p| check_pr(connector.kind, &p.repo, p.number).is_ok()).map(|p| (p.repo, p.number)).take(MAX_CHECKS).collect();
+    if prs.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    match connector.kind {
+        Kind::Github => crate::github::checks(&api, &prs).await,
+        // GitLab's lists say the pipeline themselves when they do (see `PrSummary::checks`)
+        Kind::Gitlab => Ok(HashMap::new()),
+    }
 }
 
 /// The pull request: what it is, its reviewers, its checks and its review threads.
@@ -808,18 +965,54 @@ mod tests {
             c.login = user.login;
             let api = Api { http: &http, cache: &cache, connector: &c, token: &token };
             let mut first = None;
+            let mut repos: Vec<String> = Vec::new();
+            let list_of = |tab: &'static str, repos: Vec<String>| {
+                let api = &api;
+                async move {
+                    match kind {
+                        Kind::Github => crate::github::list(api, tab, &repos).await,
+                        Kind::Gitlab => crate::gitlab::list(api, tab, &repos).await,
+                    }
+                }
+            };
             for tab in ["review", "mine", "done"] {
-                let list = match kind {
-                    Kind::Github => crate::github::list(&api, tab).await,
-                    Kind::Gitlab => crate::gitlab::list(&api, tab).await,
-                };
-                match list {
-                    Ok(items) => {
-                        println!("{tab}: {} pull requests", items.len());
-                        first = first.or_else(|| items.into_iter().next());
+                match list_of(tab, Vec::new()).await {
+                    Ok(found) => {
+                        let labels = found.items.iter().map(|p| p.labels.len()).sum::<usize>();
+                        println!("{tab}: {} read of {} · {labels} labels", found.items.len(), found.total);
+                        if tab != "done" {
+                            for p in &found.items {
+                                if !repos.contains(&p.repo) {
+                                    repos.push(p.repo.clone());
+                                }
+                            }
+                        }
+                        first = first.or_else(|| found.items.into_iter().next());
                     }
                     Err(e) => println!("{tab}: {}", e.message),
                 }
+            }
+            // "All": every open pull request of the repositories seen in To review and Mine
+            match list_of("all", repos.clone()).await {
+                Ok(found) => {
+                    println!("all, in {} repositories: {} read of {}", repos.len(), found.items.len(), found.total);
+                    if kind == Kind::Github {
+                        let keys: Vec<(String, u64)> = found.items.iter().map(|p| (p.repo.clone(), p.number)).collect();
+                        match crate::github::checks(&api, &keys).await {
+                            Ok(checks) => {
+                                let mut counts: HashMap<&str, usize> = HashMap::new();
+                                for state in checks.values() {
+                                    *counts.entry(state.as_str()).or_default() += 1;
+                                }
+                                println!("checks for {} of them: {counts:?}", checks.len());
+                            }
+                            Err(e) => println!("checks: {}", e.message),
+                        }
+                    } else {
+                        println!("checks from the list: {}", found.items.iter().filter(|p| p.checks.is_some()).count());
+                    }
+                }
+                Err(e) => println!("all: {}", e.message),
             }
             let Some(pr) = first else { return println!("no pull request to read") };
             let detail = match kind {
@@ -839,6 +1032,55 @@ mod tests {
                 Err(e) => println!("files: {}", e.message),
             }
         });
+    }
+
+    #[test]
+    fn takes_label_colours_as_six_hex_digits_and_repositories_once() {
+        assert_eq!(label_color("D73A4A").as_deref(), Some("#d73a4a"));
+        assert_eq!(label_color("#428BCA").as_deref(), Some("#428bca"));
+        for bad in ["red", "#fff", "d73a4a;background:url(x)", "", "zzzzzz"] {
+            assert_eq!(label_color(bad), None, "{bad}");
+        }
+        let asked = vec!["acme/shop".to_string(), "Acme/Shop".into(), "../x".into(), "acme/infra".into()];
+        assert_eq!(checked_repos(Kind::Github, Some(&asked)), (vec!["acme/shop".to_string(), "acme/infra".into()], 0));
+        assert!(checked_repos(Kind::Github, None).0.is_empty());
+        let many: Vec<String> = (0..50).map(|i| format!("acme/r{i}")).collect();
+        let (kept, left_out) = checked_repos(Kind::Github, Some(&many));
+        assert_eq!((kept.len(), left_out), (MAX_REPOS, 20));
+    }
+
+    #[test]
+    fn keeps_small_answers_only_and_a_pull_request_once() {
+        let cache = Cache::default();
+        let value = serde_json::json!({ "a": 1 });
+        cache.keep("c1 https://x/a", "e1".into(), &value, 100);
+        cache.keep("c1 https://x/big", "e2".into(), &value, CACHE_ENTRY + 1);
+        assert!(cache.get("c1 https://x/a").is_some());
+        assert!(cache.get("c1 https://x/big").is_none());
+        // The same URL again replaces its entry, and the count of bytes follows
+        cache.keep("c1 https://x/a", "e3".into(), &value, 50);
+        assert_eq!(cache.0.lock().unwrap().bytes, 50);
+        cache.keep("c2 https://x/a", "e4".into(), &value, 10);
+        cache.forget("c1");
+        assert_eq!((cache.get("c1 https://x/a").is_none(), cache.0.lock().unwrap().bytes), (true, 10));
+
+        let pr = |repo: &str, number: u64| PrSummary {
+            connector: "c1".into(),
+            repo: repo.into(),
+            number,
+            title: "t".into(),
+            author: None,
+            updated_at: String::new(),
+            draft: false,
+            state: "open".into(),
+            url: String::new(),
+            comments: 0,
+            created_at: String::new(),
+            labels: Vec::new(),
+            checks: None,
+        };
+        let kept = once(vec![pr("acme/shop", 1), pr("acme/shop", 2), pr("Acme/Shop", 1), pr("acme/infra", 1)]);
+        assert_eq!(kept.iter().map(|p| (p.repo.as_str(), p.number)).collect::<Vec<_>>(), vec![("acme/shop", 1), ("acme/shop", 2), ("acme/infra", 1)]);
     }
 
     #[test]

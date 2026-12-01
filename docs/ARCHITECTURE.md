@@ -84,8 +84,16 @@ closed and neither token reaches the WebView.
     `statusCheckRollup` over GraphQL, with *Commit statuses: read*. We settle this on the first real call.
   - A fine-grained token covers the repositories of one owner (you or one organization). So the tabs show PRs from
     that owner only. Repositories under several organizations would need one token each, which comes later if needed.
-  - The list's tabs are GitHub searches: *To review* is `review-requested:@me`, *Mine* is `author:@me`, *Done* is
-    PRs you reviewed that are now merged or closed. *Agents* lists the PRs that have a Sprocket review.
+  - Three of the list's tabs are GitHub searches (`GET /search/issues`, read page after page up to 300, with the
+    host's total): *To review* is `review-requested:@me`, *Mine* is `author:@me`, *Done* is PRs you reviewed that are
+    now closed. They give each PR's labels. *All* is not a search: it asks each followed repository for its open pull
+    requests (`GET /repos/{o}/{r}/pulls?state=open`), which is exact, the same on every Enterprise version, and outside
+    the search's rate limit (30 a minute). The followed repositories are those linked in Settings and those of the
+    PRs in *To review* and *Mine*; never those *All* itself found.
+  - CI status isn't in those answers. It is asked apart, for the open PRs listed, in one GraphQL call per 40
+    (`statusCheckRollup` under aliases): when the host refuses it, the rows show no CI and a note says why, and the list
+    stays. GitLab's list doesn't give the pipeline (only a merge request read alone does), so its rows show none yet.
+  - *Agents* (the PRs that have a Sprocket review) isn't built: Sprocket has no call that lists them.
   - The *Viewed* mark per file exists only in GraphQL (`markFileAsViewed`, `unmarkFileAsViewed`).
   - Responses are cached in memory with their ETag, so polling a PR costs little against the rate limit.
 - **Sprocket client.** A copy of Tracket's `src-tauri/src/sprocket.rs`: sign in with the token Sprocket keeps in the
@@ -107,8 +115,12 @@ closed and neither token reaches the WebView.
 
 The screens follow the canvas:
 
-1. **The list** on the left: tabs *To review*, *Mine*, *Agents*, *Done*, a search, and per PR its checks and its agent
-   state (*Reviewing*, *Needs you*, *Review failed*).
+1. **The list** on the left: tabs *To review*, *Mine*, *All*, *Done*; per PR its reference, title, CI status, author
+   and labels (a colour dot on a plain chip, so any colour reads in both themes). *Filter* unfolds a panel (text, CI,
+   repository, label, author, hide drafts) whose choices come from what the list holds; an order menu sits next to it.
+   Filtering and ordering happen here, on what was read: when the host has more than was read, or when filters hide
+   rows, a note under the tools says so, with *Clear*. The canvas's per-PR agent state (*Reviewing*, *Needs you*) and
+   its *Agents* tab aren't built.
 2. **The PR pane** (reworked on the canvas's second version):
    - the header: title, branch, *Review with Sprocket*, *Open in the browser*, *Refresh*, then two tabs;
    - **Overview**: the fields (author, checks, size, reviewers), **Agent review** (the run's steps as chips, the

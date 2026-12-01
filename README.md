@@ -6,8 +6,12 @@ and [docs/adr](docs/adr).
 
 ## What it does so far
 
-- **The list**: your pull requests to review, your own, and the ones you reviewed that are closed, from every
-  connector at once: GitHub, GitHub Enterprise, GitLab and self-hosted GitLab. Ctrl B hides it; Ctrl K searches it.
+- **The list**, from every connector at once (GitHub, GitHub Enterprise, GitLab and self-hosted GitLab), in four tabs:
+  *To review* (a review is asked of you), *Mine*, *All* (every open pull request of the repositories you follow: those
+  linked in Settings and those of the pull requests you review or wrote) and *Done*. Each row shows its labels and its
+  CI status ("CI passed", "CI running", "CI failed"; not on GitLab yet, whose list doesn't say). *Filter* narrows the
+  list by text, CI, repository, label, author and drafts; the order is by update, creation, repository, author or CI.
+  The tab, the filters and the order are remembered. Ctrl B hides the list; Ctrl K searches it.
 - **The pull request**, in two tabs:
   - *Overview*: its fields and checks, the agents' review, the open review threads;
   - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in Difflet only: it doesn't change the

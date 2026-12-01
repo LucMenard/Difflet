@@ -1,6 +1,8 @@
 // The data the screens read, through TanStack Query: what to poll and how often.
-import { useQuery } from '@tanstack/react-query'
-import { api, type ListTab, type PrId, type Run } from './api'
+import { useQueries, useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { api, type Connector, type ListTab, type PrId, type PrSummary, type Run } from './api'
+import { followedRepos, toCheck } from './listing'
 
 export function useConnectors() {
   return useQuery({ queryKey: ['connectors'], queryFn: api.connectors, staleTime: Infinity })
@@ -39,8 +41,69 @@ export function useDrafts(id: PrId) {
   return useQuery({ queryKey: ['drafts', id.connector, id.repo, id.number], queryFn: () => api.drafts(id) })
 }
 
-export function usePrList(tab: ListTab, enabled: boolean) {
-  return useQuery({ queryKey: ['prs', tab], queryFn: () => api.prList(tab), enabled, refetchInterval: 2 * 60_000 })
+/** A tab of the list. `all` lists the open pull requests of `repos`, and is read again when that set changes */
+export function usePrList(tab: ListTab, enabled: boolean, repos?: Record<string, string[]>) {
+  return useQuery({
+    queryKey: tab === 'all' ? ['prs', tab, JSON.stringify(repos ?? {})] : ['prs', tab],
+    queryFn: () => api.prList(tab, tab === 'all' ? repos : undefined),
+    enabled,
+    refetchInterval: 2 * 60_000,
+    // While "All"'s set of repositories changes, its list stays instead of emptying. Never another tab's list
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === tab ? previous : undefined),
+  })
+}
+
+/**
+ * The repositories "All" lists: those linked in Settings, and those of the pull requests you review or wrote. Never
+ * those "All" itself found: the set would feed itself. `partial`: a connector's To review or Mine couldn't be read, so
+ * some of its repositories may be missing for now.
+ */
+export function useFollowedRepos(enabled: boolean) {
+  const linked = useRepos()
+  const review = usePrList('review', enabled)
+  const mine = usePrList('mine', enabled)
+  const repos = useMemo(() => {
+    const seen = [review.data, mine.data].flatMap((parts) => (parts ?? []).flatMap((p) => p.items)).map((pr) => ({ connector: pr.connector, repo: pr.repo }))
+    return followedRepos(
+      (linked.data ?? []).map((r) => ({ connector: r.connector, repo: r.repo })),
+      seen,
+    )
+  }, [linked.data, review.data, mine.data])
+  const partial = !!review.error || !!mine.error || [review.data, mine.data].some((parts) => (parts ?? []).some((p) => p.error))
+  // Known once the lists it is made from were read: before that "All" would be asked about a part of them
+  return { repos, partial, ready: !review.isPending && !mine.isPending && !linked.isPending }
+}
+
+/**
+ * The checks (CI) of the open pull requests listed, asked per connector apart from the list: a host that doesn't
+ * answer leaves the rows without their CI, with `error` saying why. `more`: there were too many to ask about them
+ * all, and only the most recently updated were.
+ */
+export function useChecks(items: PrSummary[], connectors: Connector[]) {
+  // GitLab's lists would say the pipeline themselves; only GitHub's are asked for
+  const groups = useMemo(() => toCheck(items, (pr) => connectors.find((c) => c.id === pr.connector)?.kind === 'github'), [items, connectors])
+  const results = useQueries({
+    queries: groups.map(({ connector, prs }) => ({
+      // By the set asked about, in a steady order: a list read again unchanged asks nothing new
+      queryKey: ['checks', connector, prs.map((p) => `${p.repo}#${p.number}`).sort().join(' ')],
+      queryFn: () => api.prChecks(connector, prs.map((p) => ({ repo: p.repo, number: p.number }))),
+      staleTime: 60_000,
+      refetchInterval: 2 * 60_000,
+      retry: false,
+      // While a changed set is asked about, what was known of the same connector stays on the rows
+      placeholderData: (previous: Record<string, string> | undefined) => previous,
+    })),
+  })
+  const checks: Record<string, string | undefined> = {}
+  results.forEach((result, i) => {
+    for (const [key, state] of Object.entries(result.data ?? {})) checks[`${groups[i].connector}/${key}`] = state
+  })
+  return {
+    checks,
+    error: results.find((r) => r.error)?.error ?? null,
+    pending: results.some((r) => r.isPending),
+    more: groups.some((g) => g.more),
+  }
 }
 
 /** A pull request's place in query keys */

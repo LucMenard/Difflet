@@ -49,6 +49,7 @@ pub fn run() {
             forge::connector_set_token,
             forge::connector_remove,
             forge::pr_list,
+            forge::pr_checks,
             forge::pr_detail,
             forge::pr_files,
             review::drafts_list,

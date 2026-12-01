@@ -9,7 +9,19 @@ const connectors: Connector[] = [
 
 const SHA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345'
 
-const list: PrSummary[] = [
+type Bare = Omit<PrSummary, 'createdAt' | 'labels' | 'checks'>
+const LABELS: Record<number, PrSummary['labels']> = {
+  412: [
+    { name: 'helm', color: '#0e8a16' },
+    { name: 'needs-digest', color: '#d73a4a' },
+  ],
+  88: [{ name: 'terraform', color: '#5319e7' }],
+  57: [
+    { name: 'helm', color: '#428bca' },
+    { name: 'memory', color: null },
+  ],
+}
+const bareList: Bare[] = [
   {
     connector: 'c1',
     repo: 'acme/shop',
@@ -47,13 +59,56 @@ const list: PrSummary[] = [
     comments: 1,
   },
 ]
+const full = (pr: Bare, days: number): PrSummary => ({
+  ...pr,
+  createdAt: new Date(Date.parse(pr.updatedAt) - days * 86400_000).toISOString(),
+  labels: LABELS[pr.number] ?? [],
+  // GitHub's checks are asked apart; GitLab's list doesn't give its pipeline
+  checks: null,
+})
+const list: PrSummary[] = bareList.map((pr, i) => full(pr, i + 1))
+/** What "All" adds: pull requests of the same repositories that aren't yours to review */
+const others: PrSummary[] = [
+  ['Add a readiness probe to the shop chart', 'bo', 409, 3, false],
+  ['Drop the legacy ingress', 'chen', 405, 9, false],
+  ['WIP: split values per region', 'ana', 401, 30, true],
+  ['Rotate the registry pull secret', 'dependabot', 398, 50, false],
+].map(([title, author, number, hours, draft], i) =>
+  full(
+    {
+      connector: 'c1',
+      repo: 'acme/shop',
+      number: number as number,
+      title: title as string,
+      author: author as string,
+      updatedAt: new Date(Date.now() - (hours as number) * 3600_000).toISOString(),
+      draft: draft as boolean,
+      state: 'open',
+      url: `https://github.com/acme/shop/pull/${number}`,
+      comments: i,
+    },
+    i + 2,
+  ),
+)
+const CHECK_STATES: Record<string, string> = { 'acme/shop#412': 'FAILURE', 'acme/shop#409': 'SUCCESS', 'acme/shop#405': 'PENDING', 'acme/shop#398': 'SUCCESS', 'acme/infra#88': 'SUCCESS' }
 
 const detail: PrDetail = {
   connector: 'c1',
   repo: 'acme/shop',
   number: 412,
   title: 'Pin the image digest in tenant values',
-  body: 'Bumps the image to 1.5.0 for every tenant.',
+  body: [
+    'Bumps the image to **1.5.0** for every tenant.',
+    '',
+    '## Why',
+    '',
+    'The 1.4 line stops getting fixes next month. See [the release notes](https://github.com/acme/shop/releases).',
+    '',
+    '## To check',
+    '',
+    '- [x] `values-eu.yaml`',
+    '- [ ] `values-us.yaml`',
+  ].join('\n'),
   url: 'https://github.com/acme/shop/pull/412',
   state: 'OPEN',
   draft: false,
@@ -223,9 +278,16 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'connector_add':
       return connectors[0]
     case 'pr_list': {
-      const items = args.tab === 'review' ? list : args.tab === 'mine' ? [] : list.slice(1)
-      return connectors.map((c) => ({ connector: c.id, items: items.filter((pr) => pr.connector === c.id), error: null }))
+      const repos = (args.repos ?? {}) as Record<string, string[]>
+      const followed = (pr: PrSummary) => (repos[pr.connector] ?? []).includes(pr.repo)
+      const items = args.tab === 'review' ? list : args.tab === 'mine' ? [] : args.tab === 'all' ? [...list, ...others].filter(followed) : list.slice(1)
+      return connectors.map((c) => {
+        const mine = items.filter((pr) => pr.connector === c.id)
+        return { connector: c.id, items: mine, total: mine.length, cut: false, warnings: [], error: null }
+      })
     }
+    case 'pr_checks':
+      return Object.fromEntries((args.prs as { repo: string; number: number }[]).map((p) => [`${p.repo}#${p.number}`, CHECK_STATES[`${p.repo}#${p.number}`]]).filter(([, state]) => state))
     case 'pr_detail': {
       if (args.number === 412) return detail
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
