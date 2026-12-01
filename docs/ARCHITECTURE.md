@@ -1,10 +1,10 @@
-# PR Reviewer: architecture
+# Difflet: architecture
 
-"PR Reviewer" is a working name. The app helps you review GitHub pull requests. It is the second companion to
-[Sprocket](../../sprocket), next to [Tracket](../../tracket). Tracket is the Jira client, and PR Reviewer is the
+The app helps you review GitHub pull requests. It is the second companion to
+[Sprocket](../../sprocket), next to [Tracket](../../tracket). Tracket is the Jira client, and Difflet is the
 pull request client. Sprocket runs the agents for both.
 
-From PR Reviewer you can:
+From Difflet you can:
 
 - read a pull request: its files, its diff, its checks and the comments people left;
 - have Sprocket's agents **review** it, and see their findings on the lines they point to;
@@ -27,8 +27,8 @@ review, drag and drop and the *Viewed* mark. It has run only against made-up dat
 | --- | --- |
 | Shell | Tauri 2 (Rust) + React 19 + TypeScript, the same stack as Tracket and Sprocket (Vite, Tailwind, shadcn, Zustand, TanStack Query). |
 | GitHub access | github.com, with a fine-grained personal access token you paste in Settings. It is kept in Credential Manager, and only the Rust side reads it. |
-| Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. PR Reviewer has no agent runtime of its own. |
-| GitHub writes | Only PR Reviewer writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. |
+| Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. Difflet has no agent runtime of its own. |
+| GitHub writes | Only Difflet writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. |
 | First slice | The PR list, the review pane, **Review** (a Sprocket workflow on the PR) and **Explain** (a quick question). |
 | Sprocket changes | Three staged pull requests on Sprocket (see [Changes to Sprocket](#changes-to-sprocket)). |
 | Platform | Windows only, like the other two apps. |
@@ -46,13 +46,13 @@ review, drag and drop and the *Viewed* mark. It has run only against made-up dat
 - **Question**: one quick read-only exchange with an agent about an item, a line, a file or the whole PR. It is not a
   run: no steps, no approvals. You can ask follow-ups, which continue the same agent session.
 - **Checkout**: the local folder where agents read the PR's code: a git worktree of the repository at the PR's head.
-- **Your review**: the comments you chose to post, kept as drafts in PR Reviewer until you submit them all at once with
+- **Your review**: the comments you chose to post, kept as drafts in Difflet until you submit them all at once with
   Approve, Request changes or Comment.
 
 ## Components
 
 ```
- ┌───────────────────── PR Reviewer (new) ─────────────────────┐
+ ┌─────────────────────── Difflet (new) ───────────────────────┐
  │ React UI ──invoke──> Rust                                   │
  │                       ├─ GitHub client (PAT in keychain) ───┼──> api.github.com
  │                       ├─ checkouts (git worktree)           │
@@ -66,7 +66,7 @@ review, drag and drop and the *Viewed* mark. It has run only against made-up dat
  └───────────────────────────────────────────────────────────────────┘
 ```
 
-Tracket and PR Reviewer don't talk to each other in the first slice. A PR links to a Jira ticket by the key in its
+Tracket and Difflet don't talk to each other in the first slice. A PR links to a Jira ticket by the key in its
 branch or title, and "Open in Tracket" comes later.
 
 ### Rust side (`src-tauri`)
@@ -76,7 +76,7 @@ closed and neither token reaches the WebView.
 
 - **GitHub client** (`reqwest`). It uses REST for PRs, files, diffs, checks and reviews, and GraphQL for review
   threads (REST doesn't say whether a thread is resolved).
-  - The token is a fine-grained PAT, kept under `com.prreviewer.app` / `github`. It needs *Pull requests: read and
+  - The token is a fine-grained PAT, kept under `com.difflet.app` / `github`. It needs *Pull requests: read and
     write*, *Contents: read* and *Metadata: read*, on the repositories you choose. For checks, GitHub's docs disagree
     on whether a fine-grained token can read the Checks API. If it can't, the app reads the head commit's
     `statusCheckRollup` over GraphQL, with *Commit statuses: read*. We settle this on the first real call.
@@ -136,10 +136,10 @@ The screens follow the canvas:
 ### Review
 
 1. You click *Review with Sprocket*, or drop the PR on a workflow.
-2. PR Reviewer makes or updates the checkout.
+2. Difflet makes or updates the checkout.
 3. It starts the run: `POST /v1/runs` with the workflow, the PR as subject (`pullRequest: {repo, number, title, url,
-   headSha, baseRef}`), the checkout folder, and `startedBy` as `PR Reviewer: <your name>` (Sprocket shows "Started
-   from PR Reviewer" for it).
+   headSha, baseRef}`), the checkout folder, and `startedBy` as `Difflet: <your name>` (Sprocket shows "Started
+   from Difflet" for it).
 4. While a review runs and its PR is open, it polls `GET /v1/runs?pr=owner%2Frepo%23412` every few seconds, and
    `GET /v1/runs/{id}/findings` when its `findingCount` changes (lists of runs carry only the count).
 5. Findings show in the pane and in the diff. A finding whose line is no longer in the diff (the PR moved on) is shown
@@ -161,7 +161,7 @@ What keeps the reviewers from writing to the PR:
 
 1. You click *Explain* on an item, a diff line or a file, or drop it on *Explain it*, and you can add your own
    question ("why is this a problem here?").
-2. PR Reviewer makes sure the checkout exists, then calls `POST /v1/questions` with:
+2. Difflet makes sure the checkout exists, then calls `POST /v1/questions` with:
    - the context it builds: the item, its diff hunk, the file path and line, the PR's title and description;
    - your question, or by default "Explain what this is about, why it matters here, and how it could be fixed";
    - the folder, and the PR as subject.
@@ -235,7 +235,7 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
   an open decision.
 - Tracket can use it later for "ask about this ticket".
 
-## What PR Reviewer calls
+## What Difflet calls
 
 | Where | Call | For |
 | --- | --- | --- |

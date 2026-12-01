@@ -1,4 +1,4 @@
-//! GitHub: the token, and the calls PR Reviewer makes to read pull requests.
+//! GitHub: the token, and the calls Difflet makes to read pull requests.
 //!
 //! The interface makes no network calls: everything goes through here, and the token never reaches it. The token is a
 //! fine-grained personal access token kept in Credential Manager. REST serves the lists and the files (with their ETag,
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 
-const KEYRING_SERVICE: &str = "com.prreviewer.app";
+const KEYRING_SERVICE: &str = "com.difflet.app";
 const KEYRING_USER: &str = "github";
 const API: &str = "https://api.github.com";
 /// Pages of 100 files read at most (GitHub lists 3000 files at most)
@@ -25,7 +25,7 @@ const MAX_FILE_PAGES: usize = 30;
 
 pub fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("PR-Reviewer/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Difflet/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
         .build()
         .expect("failed to build HTTP client")

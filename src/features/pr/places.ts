@@ -9,5 +9,5 @@ export function where(f: Pick<Finding, 'file' | 'line' | 'endLine'>): string {
 
 /** Scrolls the diff to a file's line (FilesAndDiff listens) */
 export function showInDiff(path: string, line: number | null) {
-  window.dispatchEvent(new CustomEvent('pr-reviewer:show', { detail: { path, line } }))
+  window.dispatchEvent(new CustomEvent('difflet:show', { detail: { path, line } }))
 }

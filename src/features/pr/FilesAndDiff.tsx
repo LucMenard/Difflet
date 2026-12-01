@@ -113,8 +113,8 @@ export function FilesAndDiff({ state, pr }: { state: PrState; pr: PrDetail }) {
         row?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       })
     }
-    window.addEventListener('pr-reviewer:show', onShow)
-    return () => window.removeEventListener('pr-reviewer:show', onShow)
+    window.addEventListener('difflet:show', onShow)
+    return () => window.removeEventListener('difflet:show', onShow)
   }, [])
 
   const marked = useMemo(() => {
