@@ -2,8 +2,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, MessageCircleQuestion, RefreshCw } from 'lucide-react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { messageOf, type PrDetail } from '@/lib/api'
+import { messageOf, type PrDetail, type PrFile, type PrId } from '@/lib/api'
 import { ago } from '@/lib/dates'
+import { prKey } from '@/lib/queries'
 import { openLink } from '@/lib/links'
 import { useApp } from '@/lib/store'
 import { AgentReview } from './AgentReview'
@@ -28,16 +29,21 @@ const REVIEW_STATES: Record<string, string> = {
   DISMISSED: 'dismissed',
 }
 
-function Fields({ pr }: { pr: PrDetail }) {
+function Fields({ pr, files }: { pr: PrDetail; files: PrFile[] | undefined }) {
   const checks = pr.checks ? CHECKS[pr.checks] : null
+  // GitLab doesn't count lines on the merge request: the files do
+  const counted = files && pr.additions === 0 && pr.deletions === 0
+  const additions = counted ? files.reduce((n, f) => n + f.additions, 0) : pr.additions
+  const deletions = counted ? files.reduce((n, f) => n + f.deletions, 0) : pr.deletions
+  const changedFiles = files?.length ?? pr.changedFiles
   const fields: [string, React.ReactNode][] = [
     ['Author', pr.author ?? 'unknown'],
     ['Checks', checks ? <span key="checks" style={{ color: checks.color }}>{checks.label}</span> : <span key="checks" className="text-muted-foreground">None</span>],
     [
       'Size',
       <span key="size">
-        {pr.changedFiles} files <span className="text-[var(--add-fg)]">+{pr.additions}</span>{' '}
-        <span className="text-[var(--del-fg)]">−{pr.deletions}</span>
+        {changedFiles} files <span className="text-[var(--add-fg)]">+{additions}</span>{' '}
+        <span className="text-[var(--del-fg)]">−{deletions}</span>
       </span>,
     ],
     ['Into', <span key="into" className="font-mono text-xs">{pr.baseRef}</span>],
@@ -59,8 +65,8 @@ function Fields({ pr }: { pr: PrDetail }) {
   )
 }
 
-export function PrPane({ repo, number }: { repo: string; number: number }) {
-  const state = usePr(repo, number)
+export function PrPane({ id }: { id: PrId }) {
+  const state = usePr(id)
   const { detail } = state
   const queryClient = useQueryClient()
   const explain = useApp((s) => s.explain)
@@ -78,9 +84,7 @@ export function PrPane({ repo, number }: { repo: string; number: number }) {
   const pr = detail.data
 
   const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: ['pr', repo, number] })
-    void queryClient.invalidateQueries({ queryKey: ['files', repo, number] })
-    void queryClient.invalidateQueries({ queryKey: ['runs', repo, number] })
+    for (const what of ['pr', 'files', 'runs']) void queryClient.invalidateQueries({ queryKey: [what, ...prKey(id)] })
   }
 
   return (
@@ -88,7 +92,9 @@ export function PrPane({ repo, number }: { repo: string; number: number }) {
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono">
-            {pr.repo}#{pr.number}
+            {pr.repo}
+            {pr.url.includes('/merge_requests/') ? '!' : '#'}
+            {pr.number}
           </span>
           <span aria-hidden>·</span>
           <span className="truncate font-mono">{pr.headRef}</span>
@@ -99,7 +105,7 @@ export function PrPane({ repo, number }: { repo: string; number: number }) {
             <Button variant="ghost" size="icon" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
               <MessageCircleQuestion className="size-4" />
             </Button>
-            <Button variant="ghost" size="icon" title="Open on GitHub" aria-label="Open on GitHub" onClick={() => openLink(pr.url)}>
+            <Button variant="ghost" size="icon" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(pr.url)}>
               <ExternalLink className="size-4" />
             </Button>
             <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh" onClick={refresh}>
@@ -108,10 +114,10 @@ export function PrPane({ repo, number }: { repo: string; number: number }) {
           </div>
         </div>
         <h1 className="text-xl font-semibold">{pr.title}</h1>
-        <Fields pr={pr} />
+        <Fields pr={pr} files={state.files.data} />
         {pr.warnings.length > 0 && (
           <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-            GitHub didn't give everything: {pr.warnings.join('; ')}
+            The host didn't give everything: {pr.warnings.join('; ')}
           </p>
         )}
       </header>

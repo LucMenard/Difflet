@@ -16,7 +16,8 @@ use serde::Serialize;
 
 use crate::db::{Db, RepoFolder};
 use crate::error::{AppError, Result};
-use crate::github::{check_pr, check_repo};
+use crate::forge::{Connector, check_pr, check_repo};
+use reqwest::Url;
 
 /// How long a git command may take (a fetch over a slow network) before it is stopped
 const GIT_TIMEOUT: Duration = Duration::from_secs(180);
@@ -83,48 +84,72 @@ fn git_error(message: String) -> AppError {
     AppError::new("git", message)
 }
 
-/// The `owner/name` an origin URL points to on GitHub, in lower case: `https://github.com/acme/shop.git`,
-/// `git@github.com:acme/shop.git`, `ssh://git@ssh.github.com:443/acme/shop`, or an SSH host alias from
-/// `~/.ssh/config` (`git@github-work:acme/shop.git`). None for anything else (another host over https).
-pub fn github_repo_of(remote: &str) -> Option<String> {
+/// The repository path an origin URL points to on the connector's host, in lower case.
+///
+/// - https: the host (and port) must be the connector's, and a self-hosted GitLab's path prefix is taken off
+///   (`https://git.acme.net/gitlab/team/app.git` → `team/app`).
+/// - ssh (`git@host:team/app.git`, `ssh://git@host:2222/team/app`): the host must be the connector's (`ssh.github.com`
+///   too, for github.com), or an alias from `~/.ssh/config` (`git@github-work:…`, a name without a dot), which can't be
+///   checked; the path must still be the repository's.
+///
+/// None for anything else.
+pub fn repo_of_remote(remote: &str, connector: &Connector) -> Option<String> {
     let remote = remote.trim();
+    let web = Url::parse(&connector.web).ok()?;
     let path = if let Some(rest) = remote.strip_prefix("https://").or_else(|| remote.strip_prefix("http://")) {
-        let (host, path) = rest.split_once('/')?;
-        let host = host.rsplit('@').next()?;
-        if !host.eq_ignore_ascii_case("github.com") && !host.eq_ignore_ascii_case("www.github.com") {
+        let (authority, path) = rest.split_once('/')?;
+        let host_port = authority.rsplit('@').next()?.to_ascii_lowercase();
+        let wanted = match web.port() {
+            Some(port) => format!("{}:{port}", web.host_str()?),
+            None => web.host_str()?.to_string(),
+        };
+        let www = format!("www.{wanted}");
+        if host_port != wanted && host_port != www {
             return None;
         }
-        path
+        let prefix = web.path().trim_matches('/');
+        if prefix.is_empty() { path } else { path.strip_prefix(prefix)?.strip_prefix('/')? }
     } else if let Some(rest) = remote.strip_prefix("ssh://") {
-        let (host, path) = rest.split_once('/')?;
-        let host = host.rsplit('@').next()?.split(':').next()?;
-        if !host.to_ascii_lowercase().contains("github") {
+        let (authority, path) = rest.split_once('/')?;
+        let host = authority.rsplit('@').next()?.split(':').next()?;
+        if !ssh_host_ok(host, connector) {
             return None;
         }
         path
     } else {
-        // scp-like: [user@]host:owner/name
+        // scp-like: [user@]host:group/name
         let (host, path) = remote.split_once(':')?;
-        if host.contains('/') || !host.rsplit('@').next()?.to_ascii_lowercase().contains("github") {
+        if host.contains('/') || host.contains('\\') || host.len() == 1 {
+            // A Windows path (C:\…) or a local one
+            return None;
+        }
+        if !ssh_host_ok(host.rsplit('@').next()?, connector) {
             return None;
         }
         path
     };
     let repo = path.trim_end_matches('/').trim_end_matches(".git");
-    check_repo(repo).ok()?;
+    check_repo(connector.kind, repo).ok()?;
     Some(repo.to_ascii_lowercase())
 }
 
-/// The top of the clone at `folder`, after checking that its `origin` is `repo` on GitHub.
-fn check_clone(folder: &Path, repo: &str) -> Result<PathBuf> {
+/// An ssh remote's host for this connector: its own, GitHub's ssh-over-443 host for github.com, or an alias
+fn ssh_host_ok(host: &str, connector: &Connector) -> bool {
+    let host = host.to_ascii_lowercase();
+    let own = connector.host();
+    host == own || (own == "github.com" && host == "ssh.github.com") || !host.contains('.')
+}
+
+/// The top of the clone at `folder`, after checking that its `origin` is `repo` on the connector's host.
+fn check_clone(folder: &Path, connector: &Connector, repo: &str) -> Result<PathBuf> {
     let top = git(folder, &["rev-parse", "--show-toplevel"]).map_err(|_| AppError::new("git", "This folder isn't a git repository"))?;
     let top = PathBuf::from(top);
     // As configured: `remote get-url` would apply `insteadOf` rewrites
     let origin = git(&top, &["config", "--get", "remote.origin.url"]).map_err(|_| AppError::new("git", "This clone has no remote called origin"))?;
-    match github_repo_of(&origin) {
+    match repo_of_remote(&origin, connector) {
         Some(found) if found == repo.to_ascii_lowercase() => Ok(top),
         Some(found) => Err(AppError::new("git", format!("This clone's origin is {found}, not {repo}"))),
-        None => Err(AppError::new("git", format!("This clone's origin ({origin}) isn't a GitHub repository"))),
+        None => Err(AppError::new("git", format!("This clone's origin ({origin}) isn't a repository on {}", connector.web))),
     }
 }
 
@@ -173,10 +198,10 @@ pub struct Checkout {
     pub stale: bool,
 }
 
-fn prepare(clone: &Path, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
+fn prepare(clone: &Path, connector: &Connector, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
     let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let clone = check_clone(clone, repo)?;
-    let pr_ref = format!("+refs/pull/{number}/head:refs/remotes/origin/pr/{number}");
+    let clone = check_clone(clone, connector, repo)?;
+    let pr_ref = format!("+{}:refs/remotes/origin/pr/{number}", connector.head_ref(number));
     let base = format!("+refs/heads/{base_ref}:refs/remotes/origin/{base_ref}");
     git(&clone, &["fetch", "--no-tags", "origin", &pr_ref, &base]).map_err(|e| git_error(format!("Couldn't fetch the pull request: {e}")))?;
     let commit = format!("{head_sha}^{{commit}}");
@@ -217,15 +242,15 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'sta
 
 /// Makes the pull request's checkout, or moves it to the head commit. `busy`: an agent works in it, so it stays where
 /// it is. The folder is worked out here from the repository's linked clone, never taken from the interface.
-pub async fn checkout_for(db: &Db, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
-    check_pr(repo, number)?;
+pub async fn checkout_for(db: &Db, connector: &Connector, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
+    check_pr(connector.kind, repo, number)?;
     check_sha(head_sha)?;
     check_base_ref(base_ref)?;
     let clone = db
-        .clone_of(repo)?
+        .clone_of(&connector.id, repo)?
         .ok_or_else(|| AppError::new("noClone", format!("Link {repo} to a local clone in Settings › Repositories first")))?;
-    let (repo, head_sha, base_ref) = (repo.to_string(), head_sha.to_string(), base_ref.to_string());
-    blocking(move || prepare(Path::new(&clone), &repo, number, &head_sha, &base_ref, busy)).await
+    let (connector, repo, head_sha, base_ref) = (connector.clone(), repo.to_string(), head_sha.to_string(), base_ref.to_string());
+    blocking(move || prepare(Path::new(&clone), &connector, &repo, number, &head_sha, &base_ref, busy)).await
 }
 
 #[tauri::command]
@@ -235,25 +260,51 @@ pub fn repos_list(db: tauri::State<'_, Db>) -> Result<Vec<RepoFolder>> {
 
 /// Links a repository to its clone on this computer, once git says the clone's origin is that repository.
 #[tauri::command]
-pub async fn repo_link(db: tauri::State<'_, Db>, repo: String, folder: String) -> Result<RepoFolder> {
-    let repo = repo.trim().trim_start_matches("https://github.com/").trim_end_matches('/').to_string();
-    check_repo(&repo)?;
-    let (repo_for_git, folder_for_git) = (repo.clone(), folder.clone());
-    let top = blocking(move || check_clone(Path::new(&folder_for_git), &repo_for_git)).await?;
+pub async fn repo_link(db: tauri::State<'_, Db>, connector: String, repo: String, folder: String) -> Result<RepoFolder> {
+    let connector = db.connector(&connector)?.ok_or_else(|| AppError::new("notFound", "This connector was removed"))?;
+    let web_prefix = format!("{}/", connector.web);
+    let repo = repo.trim().trim_start_matches(web_prefix.as_str()).trim_end_matches('/').trim_end_matches(".git").to_string();
+    check_repo(connector.kind, &repo)?;
+    let (c, repo_for_git) = (connector.clone(), repo.clone());
+    let top = blocking(move || check_clone(Path::new(&folder), &c, &repo_for_git)).await?;
     let folder = top.to_string_lossy().replace('/', "\\");
-    db.set_repo(&repo, &folder)?;
-    Ok(RepoFolder { repo, folder })
+    db.set_repo(&connector.id, &repo, &folder)?;
+    Ok(RepoFolder { connector: connector.id, repo, folder })
 }
 
 #[tauri::command]
-pub fn repo_unlink(db: tauri::State<'_, Db>, repo: String) -> Result<()> {
-    check_repo(&repo)?;
-    db.remove_repo(&repo)
+pub fn repo_unlink(db: tauri::State<'_, Db>, connector: String, repo: String) -> Result<()> {
+    db.remove_repo(&connector, &repo)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Kind;
+
+    fn github() -> Connector {
+        Connector { id: "c1".into(), kind: Kind::Github, name: "GitHub".into(), web: "https://github.com".into(), login: "luc".into() }
+    }
+
+    #[test]
+    fn reads_origins_on_a_self_hosted_gitlab() {
+        let lab = Connector { id: "c2".into(), kind: Kind::Gitlab, name: "Work".into(), web: "https://git.acme.net:8443/gitlab".into(), login: "luc".into() };
+        for url in [
+            "https://git.acme.net:8443/gitlab/Team/Infra/charts.git",
+            "git@git.acme.net:team/infra/charts.git",
+            "ssh://git@git.acme.net:2222/team/infra/charts.git",
+        ] {
+            assert_eq!(repo_of_remote(url, &lab).as_deref(), Some("team/infra/charts"), "{url}");
+        }
+        for url in [
+            "https://git.acme.net/gitlab/team/charts.git",
+            "https://gitlab.com/team/infra/charts.git",
+            "https://git.acme.net:8443/team/charts",
+            "git@gitlab.com:team/infra/charts.git",
+        ] {
+            assert_eq!(repo_of_remote(url, &lab), None, "{url}");
+        }
+    }
 
     #[test]
     fn reads_github_origins_in_their_usual_forms() {
@@ -266,10 +317,10 @@ mod tests {
             "ssh://git@ssh.github.com:443/acme/shop.git",
             "git@github-work:acme/shop.git",
         ] {
-            assert_eq!(github_repo_of(url).as_deref(), Some("acme/shop"), "{url}");
+            assert_eq!(repo_of_remote(url, &github()).as_deref(), Some("acme/shop"), "{url}");
         }
-        for url in ["https://gitlab.com/acme/shop.git", "https://github.com/acme", "C:/src/shop", "git@gitlab.com:acme/shop.git", "file:///c/x"] {
-            assert_eq!(github_repo_of(url), None, "{url}");
+        for url in ["https://gitlab.com/acme/shop.git", "https://github.com/acme", "C:/src/shop", "C:\\src\\shop", "file:///c/x", "git@host:a/b/c"] {
+            assert_eq!(repo_of_remote(url, &github()), None, "{url}");
         }
     }
 
@@ -310,13 +361,13 @@ mod tests {
         run(&root, &["clone", "--quiet", &origin.to_string_lossy(), &clone.to_string_lossy()]);
 
         // A folder origin isn't GitHub: refused
-        assert!(prepare(&clone, "acme/shop", 7, &first, "main", false).is_err());
+        assert!(prepare(&clone, &github(), "acme/shop", 7, &first, "main", false).is_err());
 
         // GitHub's URL as origin, which git rewrites to the folder when it fetches
         let real = origin.to_string_lossy().replace('\\', "/");
         run(&clone, &["remote", "set-url", "origin", "https://github.com/acme/shop.git"]);
         run(&clone, &["config", &format!("url.{real}.insteadOf"), "https://github.com/acme/shop.git"]);
-        let made = prepare(&clone, "acme/shop", 7, &first, "main", false).unwrap();
+        let made = prepare(&clone, &github(), "acme/shop", 7, &first, "main", false).unwrap();
         assert!(!made.stale);
         let path = PathBuf::from(&made.folder);
         assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "two");
@@ -327,18 +378,18 @@ mod tests {
         run(&origin, &["commit", "--quiet", "-am", "three"]);
         let second = run(&origin, &["rev-parse", "HEAD"]);
         run(&origin, &["update-ref", "refs/pull/7/head", &second]);
-        let busy = prepare(&clone, "acme/shop", 7, &second, "main", true).unwrap();
+        let busy = prepare(&clone, &github(), "acme/shop", 7, &second, "main", true).unwrap();
         assert!(busy.stale);
         assert_eq!(busy.head_sha, first);
         std::fs::write(path.join("notes.txt"), "mine").unwrap();
-        assert!(prepare(&clone, "acme/shop", 7, &second, "main", false).unwrap_err().message.contains("changes"));
+        assert!(prepare(&clone, &github(), "acme/shop", 7, &second, "main", false).unwrap_err().message.contains("changes"));
         std::fs::remove_file(path.join("notes.txt")).unwrap();
-        let moved = prepare(&clone, "acme/shop", 7, &second, "main", false).unwrap();
+        let moved = prepare(&clone, &github(), "acme/shop", 7, &second, "main", false).unwrap();
         assert_eq!(moved.head_sha, second);
         assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "three");
 
         // A head the pull request no longer has
-        assert_eq!(prepare(&clone, "acme/shop", 7, &"0".repeat(40), "main", false).unwrap_err().kind, "moved");
+        assert_eq!(prepare(&clone, &github(), "acme/shop", 7, &"0".repeat(40), "main", false).unwrap_err().kind, "moved");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

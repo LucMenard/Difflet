@@ -26,7 +26,7 @@ review, drag and drop and the *Viewed* mark. It has run only against made-up dat
 | Topic | Decision |
 | --- | --- |
 | Shell | Tauri 2 (Rust) + React 19 + TypeScript, the same stack as Tracket and Sprocket (Vite, Tailwind, shadcn, Zustand, TanStack Query). |
-| GitHub access | github.com, with a fine-grained personal access token you paste in Settings. It is kept in Credential Manager, and only the Rust side reads it. |
+| Code hosts | Connectors (2026-12-01, [ADR 0002](adr/0002-connectors-for-several-hosts.md)): GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, several at once, each with its own token in Credential Manager. Only the Rust side reads them. |
 | Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. Difflet has no agent runtime of its own. |
 | GitHub writes | Only Difflet writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. |
 | First slice | The PR list, the review pane, **Review** (a Sprocket workflow on the PR) and **Explain** (a quick question). |
@@ -265,7 +265,6 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 - File actions: *Write tests for it*, *Ask the code owner*.
 - *Find it elsewhere* across repositories, *Create Jira ticket* through Tracket.
 - Dismissals that teach the reviewer, Windows notifications, a push stream from Sprocket instead of polling.
-- GitHub Enterprise hosts.
 
 ## Open decisions
 

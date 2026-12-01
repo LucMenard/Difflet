@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::error::{AppError, Result};
+use crate::forge::{Connector, Kind};
 
 const MIGRATIONS: &[&str] = &[
     // 1: repositories mapped to a clone, settings, the question per item, dismissed findings
@@ -36,6 +37,26 @@ const MIGRATIONS: &[&str] = &[
         at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         PRIMARY KEY (pr_key, finding)
     );
+    "#,
+    // 2: connectors (several hosts and accounts); clones belong to one. The clones linked before are dropped, and the
+    // questions and dismissals keyed the old way are left behind: all were github.com's, from the version before
+    // connectors, which never got further than its first sign-in
+    r#"
+    CREATE TABLE connectors (
+        id        TEXT PRIMARY KEY,
+        kind      TEXT NOT NULL,
+        name      TEXT NOT NULL,
+        web       TEXT NOT NULL,
+        login     TEXT NOT NULL,
+        position  INTEGER NOT NULL
+    );
+    CREATE TABLE clones (
+        connector  TEXT NOT NULL REFERENCES connectors (id) ON DELETE CASCADE,
+        repo       TEXT NOT NULL COLLATE NOCASE,
+        folder     TEXT NOT NULL,
+        PRIMARY KEY (connector, repo)
+    );
+    DROP TABLE repos;
     "#,
 ];
 
@@ -75,23 +96,54 @@ impl Db {
         f(&conn).map_err(failed)
     }
 
-    pub fn clone_of(&self, repo: &str) -> Result<Option<String>> {
-        self.with(|c| c.query_row("SELECT folder FROM repos WHERE repo = ?1", [repo], |r| r.get(0)).optional())
+    pub fn connectors(&self) -> Result<Vec<Connector>> {
+        self.with(|c| {
+            let mut stmt = c.prepare("SELECT id, kind, name, web, login FROM connectors ORDER BY position, rowid")?;
+            stmt.query_map([], connector_from)?.collect()
+        })
+    }
+
+    pub fn connector(&self, id: &str) -> Result<Option<Connector>> {
+        self.with(|c| c.query_row("SELECT id, kind, name, web, login FROM connectors WHERE id = ?1", [id], connector_from).optional())
+    }
+
+    pub fn add_connector(&self, k: &Connector) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO connectors (id, kind, name, web, login, position)
+                 VALUES (?1, ?2, ?3, ?4, ?5, (SELECT COALESCE(MAX(position), 0) + 1 FROM connectors))",
+                params![k.id, k.kind.as_str(), k.name, k.web, k.login],
+            )
+            .map(drop)
+        })
+    }
+
+    pub fn remove_connector(&self, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM clones WHERE connector = ?1", [id])?;
+            c.execute("DELETE FROM connectors WHERE id = ?1", [id]).map(drop)
+        })
+    }
+
+    pub fn clone_of(&self, connector: &str, repo: &str) -> Result<Option<String>> {
+        self.with(|c| c.query_row("SELECT folder FROM clones WHERE connector = ?1 AND repo = ?2", [connector, repo], |r| r.get(0)).optional())
     }
 
     pub fn repos(&self) -> Result<Vec<RepoFolder>> {
         self.with(|c| {
-            let mut stmt = c.prepare("SELECT repo, folder FROM repos ORDER BY repo")?;
-            stmt.query_map([], |r| Ok(RepoFolder { repo: r.get(0)?, folder: r.get(1)? }))?.collect()
+            let mut stmt = c.prepare("SELECT connector, repo, folder FROM clones ORDER BY connector, repo")?;
+            stmt.query_map([], |r| Ok(RepoFolder { connector: r.get(0)?, repo: r.get(1)?, folder: r.get(2)? }))?.collect()
         })
     }
 
-    pub fn set_repo(&self, repo: &str, folder: &str) -> Result<()> {
-        self.with(|c| c.execute("INSERT OR REPLACE INTO repos (repo, folder) VALUES (?1, ?2)", params![repo, folder]).map(drop))
+    pub fn set_repo(&self, connector: &str, repo: &str, folder: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("INSERT OR REPLACE INTO clones (connector, repo, folder) VALUES (?1, ?2, ?3)", params![connector, repo, folder]).map(drop)
+        })
     }
 
-    pub fn remove_repo(&self, repo: &str) -> Result<()> {
-        self.with(|c| c.execute("DELETE FROM repos WHERE repo = ?1", [repo]).map(drop))
+    pub fn remove_repo(&self, connector: &str, repo: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM clones WHERE connector = ?1 AND repo = ?2", [connector, repo]).map(drop))
     }
 
     pub fn questions(&self, pr_key: &str) -> Result<HashMap<String, String>> {
@@ -150,15 +202,29 @@ impl Db {
     }
 }
 
+fn connector_from(r: &rusqlite::Row) -> rusqlite::Result<Connector> {
+    let kind: String = r.get(1)?;
+    Ok(Connector {
+        id: r.get(0)?,
+        kind: Kind::parse(&kind).unwrap_or(Kind::Github),
+        name: r.get(2)?,
+        web: r.get(3)?,
+        login: r.get(4)?,
+    })
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct RepoFolder {
+    pub connector: String,
     pub repo: String,
     pub folder: String,
 }
 
-/// A pull request's key, as Sprocket makes it: `owner/name#412`, in lower case.
-pub fn pr_key(repo: &str, number: u64) -> String {
-    format!("{}#{number}", repo.to_ascii_lowercase())
+/// A pull request's key here: its host (with its port), its repository in lower case and its number
+/// (`github.com/acme/shop#412`). By host rather than connector, so removing a connector and adding it again keeps the
+/// questions and dismissals.
+pub fn pr_key(connector: &Connector, repo: &str, number: u64) -> String {
+    format!("{}/{}#{number}", connector.authority(), repo.to_ascii_lowercase())
 }
 
 /// What an item's key or a finding's id can be: short, one line.
@@ -171,30 +237,31 @@ fn valid_item(item: &str) -> Result<()> {
 
 /// The question asked about each item of the pull request: `{item: questionId}`.
 #[tauri::command]
-pub fn item_questions(db: tauri::State<'_, Db>, repo: String, number: u64) -> Result<HashMap<String, String>> {
-    crate::github::check_pr(&repo, number)?;
-    db.questions(&pr_key(&repo, number))
+pub fn item_questions(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<HashMap<String, String>> {
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
+    db.questions(&pr_key(&connector, &repo, number))
 }
 
 /// The findings you dismissed on the pull request: `{findingId: reason}`.
 #[tauri::command]
-pub fn dismissed_findings(db: tauri::State<'_, Db>, repo: String, number: u64) -> Result<HashMap<String, Option<String>>> {
-    crate::github::check_pr(&repo, number)?;
-    db.dismissed(&pr_key(&repo, number))
+pub fn dismissed_findings(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<HashMap<String, Option<String>>> {
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
+    db.dismissed(&pr_key(&connector, &repo, number))
 }
 
 #[tauri::command]
 pub fn dismiss_finding(
     db: tauri::State<'_, Db>,
+    connector: String,
     repo: String,
     number: u64,
     finding: String,
     reason: Option<String>,
     undo: bool,
 ) -> Result<()> {
-    crate::github::check_pr(&repo, number)?;
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
     valid_item(&finding)?;
-    let key = pr_key(&repo, number);
+    let key = pr_key(&connector, &repo, number);
     if undo {
         db.undismiss(&key, &finding)
     } else {
@@ -224,13 +291,22 @@ mod tests {
     #[test]
     fn keeps_repositories_questions_dismissals_and_known_settings() {
         let db = Db::memory();
-        db.set_repo("Acme/Shop", "C:\\src\\shop").unwrap();
-        assert_eq!(db.clone_of("acme/shop").unwrap().as_deref(), Some("C:\\src\\shop"));
-        db.set_repo("acme/shop", "D:\\shop").unwrap();
-        assert_eq!(db.repos().unwrap().len(), 1);
+        let gh = Connector { id: "c1".into(), kind: Kind::Github, name: "GitHub".into(), web: "https://github.com".into(), login: "luc".into() };
+        let lab = Connector { id: "c2".into(), kind: Kind::Gitlab, name: "Work".into(), web: "https://gitlab.acme.net".into(), login: "luc".into() };
+        db.add_connector(&gh).unwrap();
+        db.add_connector(&lab).unwrap();
+        assert_eq!(db.connectors().unwrap(), vec![gh.clone(), lab.clone()]);
+        assert_eq!(db.connector("c2").unwrap(), Some(lab));
 
-        let key = pr_key("Acme/Shop", 412);
-        assert_eq!(key, "acme/shop#412");
+        db.set_repo("c1", "Acme/Shop", "C:\\src\\shop").unwrap();
+        assert_eq!(db.clone_of("c1", "acme/shop").unwrap().as_deref(), Some("C:\\src\\shop"));
+        assert_eq!(db.clone_of("c2", "acme/shop").unwrap(), None);
+        db.set_repo("c1", "acme/shop", "D:\\shop").unwrap();
+        db.set_repo("c2", "team/infra/charts", "D:\\charts").unwrap();
+        assert_eq!(db.repos().unwrap().len(), 2);
+
+        let key = pr_key(&gh, "Acme/Shop", 412);
+        assert_eq!(key, "github.com/acme/shop#412");
         db.set_question(&key, "finding:7", "abc").unwrap();
         db.set_question(&key, "finding:7", "def").unwrap();
         assert_eq!(db.questions(&key).unwrap()["finding:7"], "def");
@@ -244,7 +320,11 @@ mod tests {
         assert!(db.set_setting("token", Some("x")).is_err());
         assert_eq!(db.settings().unwrap()["reviewWorkflow"], "review-a-pull-request");
 
-        db.remove_repo("ACME/shop").unwrap();
+        db.remove_repo("c1", "ACME/shop").unwrap();
+        assert_eq!(db.repos().unwrap().len(), 1);
+        // A connector removed takes its clones with it
+        db.remove_connector("c2").unwrap();
         assert!(db.repos().unwrap().is_empty());
+        assert_eq!(db.connectors().unwrap(), vec![gh]);
     }
 }

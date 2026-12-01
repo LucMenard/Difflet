@@ -25,7 +25,7 @@ function ThreadCard({ thread }: { thread: Thread }) {
           </Button>
           {first && (
             <Button size="xs" variant="ghost" onClick={() => openLink(first.url)}>
-              Reply on GitHub
+              Reply in the browser
             </Button>
           )}
         </div>
@@ -42,7 +42,7 @@ function ThreadCard({ thread }: { thread: Thread }) {
   )
 }
 
-/** Review comments people left on GitHub: the open ones, the resolved ones folded away */
+/** Review comments people left on the host: the open ones, the resolved ones folded away */
 export function Threads({ pr }: { pr: PrDetail }) {
   const [showResolved, setShowResolved] = useState(false)
   if (pr.threads.length === 0) return null

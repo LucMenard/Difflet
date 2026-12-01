@@ -4,10 +4,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Mark, Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { api, messageOf, type PrDetail, type Question } from '@/lib/api'
+import { api, messageOf, type PrDetail, type PrId, type Question } from '@/lib/api'
 import { excerpt } from '@/lib/diff'
 import { agentFor, buildContext, DEFAULT_QUESTION, itemKey, itemTitle, type Item } from '@/lib/items'
-import { useItemQuestions, useQuestion, useSettings } from '@/lib/queries'
+import { prKey, useItemQuestions, useQuestion, useSettings } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { SeverityBadge } from '@/features/pr/AgentReview'
 import { where } from '@/features/pr/places'
@@ -63,18 +63,18 @@ function Turns({ question }: { question: Question }) {
 }
 
 /** The side panel where an item is explained: the question, the answer as it comes, and follow-ups. */
-export function ExplainPanel({ repo, number, item }: { repo: string; number: number; item: Item }) {
+export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
   const close = useApp((s) => s.explain)
-  const state = usePr(repo, number)
+  const state = usePr(prId)
   const pr: PrDetail | undefined = state.detail.data
   const key = itemKey(item)
-  const asked = useItemQuestions(repo, number)
+  const asked = useItemQuestions(prId)
   const [fresh, setFresh] = useState(false)
   const [justAsked, setJustAsked] = useState<string | null>(null)
   const id = fresh ? undefined : (justAsked ?? asked.data?.[key])
   const question = useQuestion(id)
   const settings = useSettings()
-  const login = useLogin()
+  const login = useLogin(prId.connector)
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const [fromReviewer, setFromReviewer] = useState(false)
@@ -103,7 +103,7 @@ export function ExplainPanel({ repo, number, item }: { repo: string; number: num
       setFresh(false)
       setText('')
       queryClient.setQueryData(['question', q.id], q)
-      void queryClient.invalidateQueries({ queryKey: ['item-questions', repo, number] })
+      void queryClient.invalidateQueries({ queryKey: ['item-questions', ...prKey(prId)] })
     },
   })
   const followUp = useMutation({

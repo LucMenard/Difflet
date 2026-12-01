@@ -35,7 +35,7 @@ function notesAt(path: string, findings: Finding[], threads: Thread[]) {
 function Diff({ path, rows, findings, threads }: { path: string; rows: DiffRow[]; findings: Finding[]; threads: Thread[] }) {
   const explain = useApp((s) => s.explain)
   const notes = useMemo(() => notesAt(path, findings, threads), [path, findings, threads])
-  if (rows.length === 0) return <p className="p-4 text-sm text-muted-foreground">GitHub shows no diff for this file (binary, or too large).</p>
+  if (rows.length === 0) return <p className="p-4 text-sm text-muted-foreground">No diff to show for this file (binary, or too large).</p>
   return (
     <div className="overflow-x-auto font-mono text-xs leading-5">
       {rows.map((row, i) => {
@@ -131,8 +131,8 @@ export function FilesAndDiff({ state, pr }: { state: PrState; pr: PrDetail }) {
           Files
         </h2>
         <span className="text-xs text-muted-foreground">
-          · {pr.changedFiles} changed <span className="text-[var(--add-fg)]">+{pr.additions}</span>{' '}
-          <span className="text-[var(--del-fg)]">−{pr.deletions}</span>
+          · {files.data?.length ?? pr.changedFiles} changed <span className="text-[var(--add-fg)]">+{list.reduce((n, f) => n + f.additions, 0)}</span>{' '}
+          <span className="text-[var(--del-fg)]">−{list.reduce((n, f) => n + f.deletions, 0)}</span>
         </span>
       </div>
       {files.isPending ? (

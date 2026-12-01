@@ -27,11 +27,11 @@ export default function App() {
           <PrList />
         </aside>
         <main className="min-w-0 flex-1 overflow-y-auto">
-          {picked ? <PrPane key={`${picked.repo}#${picked.number}`} repo={picked.repo} number={picked.number} /> : <Empty />}
+          {picked ? <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} /> : <Empty />}
         </main>
         {picked && explaining && (
           // A new item starts the panel afresh
-          <ExplainPanel key={itemKey(explaining)} repo={picked.repo} number={picked.number} item={explaining} />
+          <ExplainPanel key={`${picked.connector}/${picked.repo}#${picked.number} ${itemKey(explaining)}`} id={picked} item={explaining} />
         )}
       </div>
       {settingsOpen && <SettingsDialog />}

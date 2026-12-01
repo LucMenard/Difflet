@@ -1,11 +1,17 @@
 // Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
 // the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
-import type { Finding, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+import type { Connector, Finding, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+
+const connectors: Connector[] = [
+  { id: 'c1', kind: 'github', name: 'GitHub', web: 'https://github.com', login: 'luc' },
+  { id: 'c2', kind: 'gitlab', name: 'Work GitLab', web: 'https://gitlab.acme.net', login: 'lmenard' },
+]
 
 const SHA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345'
 
 const list: PrSummary[] = [
   {
+    connector: 'c1',
     repo: 'acme/shop',
     number: 412,
     title: 'Pin the image digest in tenant values',
@@ -17,6 +23,7 @@ const list: PrSummary[] = [
     comments: 2,
   },
   {
+    connector: 'c1',
     repo: 'acme/infra',
     number: 88,
     title: 'Move the AKS node pool to Standard_D8s_v5',
@@ -27,9 +34,22 @@ const list: PrSummary[] = [
     url: 'https://github.com/acme/infra/pull/88',
     comments: 0,
   },
+  {
+    connector: 'c2',
+    repo: 'platform/charts/inference',
+    number: 57,
+    title: 'Raise the inference pods\' memory limit',
+    author: 'mina',
+    updatedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    draft: false,
+    state: 'open',
+    url: 'https://gitlab.acme.net/platform/charts/inference/-/merge_requests/57',
+    comments: 1,
+  },
 ]
 
 const detail: PrDetail = {
+  connector: 'c1',
   repo: 'acme/shop',
   number: 412,
   title: 'Pin the image digest in tenant values',
@@ -65,7 +85,6 @@ const detail: PrDetail = {
       comments: [
         {
           id: 'C_1',
-          databaseId: 1,
           author: 'bo',
           body: 'Shouldn\'t this be `Always` for a `latest`-style tag?',
           createdAt: new Date().toISOString(),
@@ -178,7 +197,7 @@ tag: 1.5.0@sha256:<digest>
 const questions = new Map<string, { q: Question; started: number }>()
 const asked = new Map<string, string>()
 const dismissed = new Map<string, string | null>()
-const repos = [{ repo: 'acme/shop', folder: 'C:\\src\\shop' }]
+const repos = [{ connector: 'c1', repo: 'acme/shop', folder: 'C:\\src\\shop' }]
 
 function grow(entry: { q: Question; started: number }): Question {
   const last = entry.q.turns[entry.q.turns.length - 1]
@@ -195,19 +214,25 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 export async function answer(command: string, args: Record<string, unknown>): Promise<unknown> {
   await wait(150)
   switch (command) {
-    case 'github_session':
-    case 'github_sign_in':
-      return { login: 'luc', name: 'Luc', avatarUrl: null }
-    case 'pr_list':
-      return args.tab === 'review' ? list : args.tab === 'mine' ? [] : list.slice(1)
-    case 'pr_detail':
-      return args.number === 412 ? detail : { ...detail, ...list[1], state: 'OPEN', threads: [], checks: null, reviewers: [] }
+    case 'connectors_list':
+      return connectors
+    case 'connector_add':
+      return connectors[0]
+    case 'pr_list': {
+      const items = args.tab === 'review' ? list : args.tab === 'mine' ? [] : list.slice(1)
+      return connectors.map((c) => ({ connector: c.id, items: items.filter((pr) => pr.connector === c.id), error: null }))
+    }
+    case 'pr_detail': {
+      if (args.number === 412) return detail
+      const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
+      return { ...detail, ...pr, state: 'OPEN', threads: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
+    }
     case 'pr_files':
       return files
     case 'repos_list':
       return repos
     case 'repo_link':
-      return { repo: args.repo, folder: args.folder }
+      return { connector: args.connector, repo: args.repo, folder: args.folder }
     case 'item_questions':
       return Object.fromEntries(asked)
     case 'dismissed_findings':
