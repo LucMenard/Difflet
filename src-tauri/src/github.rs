@@ -1,19 +1,25 @@
 //! GitHub and GitHub Enterprise: how Difflet reads pull requests there.
 //!
 //! REST serves the lists and the files (with their ETag, so polling costs little against the rate limit), GraphQL the
-//! pull request itself: REST doesn't say whether a review thread is resolved. The same calls work on github.com,
+//! pull request itself (REST doesn't say whether a review thread is resolved) and the checks of the pull requests listed. The same calls work on github.com,
 //! `*.ghe.com` and a GitHub Enterprise server; only the addresses differ (see `Connector::api`).
+
+use std::collections::HashMap;
 
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
-use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo};
+use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
 use crate::db::Side;
 use crate::review::{LineComment, Verdict};
 
 /// Pages of 100 files read at most (GitHub lists 3000 files at most)
 const MAX_FILE_PAGES: usize = 30;
+/// Pages of 100 pull requests read at most per search: past that the list says it is cut
+const MAX_LIST_PAGES: usize = 3;
+/// Pull requests whose checks are asked for in one call
+const CHECKS_PER_CALL: usize = 40;
 
 fn error(message: impl Into<String>) -> AppError {
     AppError::new("forge", message)
@@ -34,6 +40,16 @@ fn repo_of(api_base: &str, url: &str) -> Option<String> {
     Some(rest.to_string())
 }
 
+/// Labels as GitHub gives them: a name, and a colour as six hexadecimal digits
+fn labels_of(labels: &Value) -> Vec<Label> {
+    labels
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| Some(Label { name: l["name"].as_str()?.to_string(), color: l["color"].as_str().and_then(label_color) }))
+        .collect()
+}
+
 fn summaries(connector: &str, api_base: &str, search: &Value) -> Vec<PrSummary> {
     let Some(items) = search["items"].as_array() else { return Vec::new() };
     items
@@ -52,6 +68,10 @@ fn summaries(connector: &str, api_base: &str, search: &Value) -> Vec<PrSummary> 
                 state: if merged { "merged".into() } else { item["state"].as_str().unwrap_or("open").to_string() },
                 url: item["html_url"].as_str()?.to_string(),
                 comments: item["comments"].as_u64().unwrap_or(0),
+                created_at: item["created_at"].as_str().unwrap_or_default().to_string(),
+                labels: labels_of(&item["labels"]),
+                // Asked apart (`checks`): the search doesn't say
+                checks: None,
             })
         })
         .collect()
@@ -67,14 +87,183 @@ fn tab_query(tab: &str) -> Result<&'static str> {
     })
 }
 
-/// A tab of the list: pull requests found by a GitHub search, latest first.
-pub async fn list(api: &Api<'_>, tab: &str) -> Result<Vec<PrSummary>> {
-    let query = tab_query(tab)?;
-    let url = reqwest::Url::parse_with_params("http://x/search/issues", &[("q", query), ("sort", "updated"), ("order", "desc"), ("per_page", "50")])
-        .map_err(|e| error(e.to_string()))?;
-    let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-    let found = api.get(&path).await?.body;
-    Ok(summaries(&api.connector.id, &api.connector.api(), &found))
+/// A repository's own list of pull requests (`GET /repos/{o}/{r}/pulls`), read into the list's shape
+fn pulls(connector: &str, repo: &str, page: &Value) -> Vec<PrSummary> {
+    page.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            Some(PrSummary {
+                connector: connector.to_string(),
+                // As GitHub writes it, so it is the same pull request in every tab whatever case it was asked in
+                repo: p["base"]["repo"]["full_name"].as_str().filter(|name| name.eq_ignore_ascii_case(repo)).unwrap_or(repo).to_string(),
+                number: p["number"].as_u64()?,
+                title: p["title"].as_str()?.to_string(),
+                author: p["user"]["login"].as_str().map(str::to_string),
+                updated_at: p["updated_at"].as_str().unwrap_or_default().to_string(),
+                draft: p["draft"].as_bool().unwrap_or(false),
+                state: p["state"].as_str().unwrap_or("open").to_string(),
+                url: p["html_url"].as_str()?.to_string(),
+                // This list doesn't count them
+                comments: 0,
+                created_at: p["created_at"].as_str().unwrap_or_default().to_string(),
+                labels: labels_of(&p["labels"]),
+                checks: None,
+            })
+        })
+        .collect()
+}
+
+/// Every open pull request of a repository, latest first. Asked of the repository itself rather than searched for:
+/// it is exact, the same on every GitHub Enterprise version, and doesn't count against the search's rate limit.
+async fn open_pulls(api: &Api<'_>, repo: &str) -> Result<Listed> {
+    let mut found = Listed::default();
+    for page in 1..=MAX_LIST_PAGES {
+        let batch = match api.get(&format!("/repos/{repo}/pulls?state=open&sort=updated&direction=desc&per_page=100&page={page}")).await {
+            Ok(answer) => answer.body,
+            Err(e) if page > 1 => {
+                found.warnings.push(format!("{repo}'s list stops early: {}", e.message));
+                found.cut = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let got = batch.as_array().map_or(0, Vec::len);
+        found.items.extend(pulls(&api.connector.id, repo, &batch));
+        // This list gives no total: a full last page means there may be more
+        found.cut = got == 100;
+        if got < 100 {
+            break;
+        }
+    }
+    found.total = found.items.len() as u64;
+    Ok(found)
+}
+
+/// A search, latest first, page after page until it is all read or `MAX_LIST_PAGES` are. A page that fails after the
+/// first leaves what was read, said to be cut.
+async fn search(api: &Api<'_>, query: &str) -> Result<Listed> {
+    let mut found = Listed::default();
+    let mut read = 0;
+    for page in 1..=MAX_LIST_PAGES {
+        let number = page.to_string();
+        let url = reqwest::Url::parse_with_params("http://x/search/issues", &[("q", query), ("sort", "updated"), ("order", "desc"), ("per_page", "100"), ("page", number.as_str())])
+            .map_err(|e| error(e.to_string()))?;
+        let answer = match api.get(&format!("{}?{}", url.path(), url.query().unwrap_or_default())).await {
+            Ok(answer) => answer.body,
+            Err(e) if page > 1 => {
+                found.warnings.push(format!("The list stops early: {}", e.message));
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let got = answer["items"].as_array().map_or(0, Vec::len) as u64;
+        read += got;
+        found.total = answer["total_count"].as_u64().unwrap_or(0);
+        found.items.extend(summaries(&api.connector.id, &api.connector.api(), &answer));
+        if got < 100 || read >= found.total {
+            break;
+        }
+    }
+    // By what the host sent, not by what was kept of it
+    found.cut = read < found.total;
+    Ok(found)
+}
+
+/// A tab of the list: pull requests found by a GitHub search, latest first. `all`: every open one of `repos`, a few
+/// repositories at a time; one that can't be read is named and the others still show.
+pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> {
+    if tab != "all" {
+        return search(api, tab_query(tab)?).await;
+    }
+    let mut all = Listed::default();
+    let mut failed = 0;
+    let mut first_error = None;
+    for chunk in repos.chunks(REPOS_AT_ONCE) {
+        let results = futures_util::future::join_all(chunk.iter().map(|repo| open_pulls(api, repo))).await;
+        for (repo, result) in chunk.iter().zip(results) {
+            match result {
+                Ok(found) => all.add(found),
+                Err(e) => {
+                    failed += 1;
+                    all.warnings.push(format!("{repo} couldn't be read: {}", e.message));
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    // None could be read: that is the connector's trouble (its token, the network), said as such
+    match first_error {
+        Some(e) if failed == repos.len() => Err(e),
+        _ => Ok(all),
+    }
+}
+
+/// The query for the checks of pull requests, several repositories and pull requests in one call, each under an alias
+/// (`r0`, `p412`), and which pull request each alias stands for. Names were checked: letters, digits, `-_.` only.
+fn checks_query(prs: &[(String, u64)]) -> (String, Vec<(String, String, String)>) {
+    let mut repos: Vec<&str> = Vec::new();
+    for (repo, _) in prs {
+        if !repos.contains(&repo.as_str()) {
+            repos.push(repo);
+        }
+    }
+    debug_assert!(prs.iter().all(|(repo, _)| check_repo(Kind::Github, repo).is_ok()), "names are inlined in the query");
+    let mut query = String::from("query {");
+    let mut index = Vec::new();
+    for (i, repo) in repos.iter().enumerate() {
+        let (owner, name) = repo.split_once('/').unwrap_or_default();
+        query.push_str(&format!(" r{i}: repository(owner: \"{owner}\", name: \"{name}\") {{"));
+        for (_, number) in prs.iter().filter(|(r, _)| r == repo) {
+            query.push_str(&format!(" p{number}: pullRequest(number: {number}) {{ commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} }}"));
+            index.push((format!("r{i}"), format!("p{number}"), format!("{repo}#{number}")));
+        }
+        query.push_str(" }");
+    }
+    query.push_str(" }");
+    (query, index)
+}
+
+fn checks_from(data: &Value, index: &[(String, String, String)]) -> HashMap<String, String> {
+    index
+        .iter()
+        .filter_map(|(r, p, key)| {
+            let state = data[r][p]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str()?;
+            Some((key.clone(), state.to_string()))
+        })
+        .collect()
+}
+
+/// The checks of pull requests, by `repo#number`; one without checks isn't in the answer.
+pub async fn checks(api: &Api<'_>, prs: &[(String, u64)]) -> Result<HashMap<String, String>> {
+    let mut all = HashMap::new();
+    let mut asked = false;
+    for batch in prs.chunks(CHECKS_PER_CALL) {
+        match checks_of_batch(api, batch).await {
+            Ok(found) => all.extend(found),
+            // The first call failing is the host refusing them all; a later one leaves what the others gave
+            Err(e) if !asked => return Err(e),
+            Err(_) => {}
+        }
+        asked = true;
+    }
+    Ok(all)
+}
+
+async fn checks_of_batch(api: &Api<'_>, batch: &[(String, u64)]) -> Result<HashMap<String, String>> {
+    let (query, index) = checks_query(batch);
+    let (data, errors) = graphql(api, &query, json!({})).await?;
+    if data.is_null() {
+        let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
+        return Err(error(if unknown_field {
+            "This GitHub Enterprise server doesn't give checks to Difflet".to_string()
+        } else if errors.is_empty() {
+            "GitHub didn't give the checks".to_string()
+        } else {
+            format!("GitHub: {}", errors.join("; "))
+        }));
+    }
+    Ok(checks_from(&data, &index))
 }
 
 const PR_QUERY: &str = r#"
@@ -297,7 +486,8 @@ mod tests {
     fn reads_a_search_into_the_list() {
         let search = json!({ "items": [
             { "repository_url": "https://git.acme.net/api/v3/repos/acme/shop", "number": 412, "title": "Pin the image digest",
-              "user": { "login": "ana" }, "updated_at": "2026-11-30T10:00:00Z", "draft": false, "state": "open",
+              "user": { "login": "ana" }, "updated_at": "2026-11-30T10:00:00Z", "created_at": "2026-11-29T08:00:00Z", "draft": false, "state": "open",
+              "labels": [ { "name": "bug", "color": "D73A4A" }, { "name": "odd", "color": "red;x" }, { "color": "ffffff" } ],
               "html_url": "https://git.acme.net/acme/shop/pull/412", "comments": 3, "pull_request": { "merged_at": null } },
             { "repository_url": "https://git.acme.net/api/v3/repos/acme/infra", "number": 9, "title": "Old one",
               "user": { "login": "bo" }, "updated_at": "2026-11-01T10:00:00Z", "state": "closed",
@@ -309,8 +499,45 @@ mod tests {
         assert_eq!((list[0].connector.as_str(), list[0].repo.as_str()), ("c1", "acme/shop"));
         assert_eq!(list[0].state, "open");
         assert_eq!(list[1].state, "merged");
+        assert_eq!(list[0].created_at, "2026-11-29T08:00:00Z");
+        assert_eq!(list[0].labels, vec![Label { name: "bug".into(), color: Some("#d73a4a".into()) }, Label { name: "odd".into(), color: None }]);
+        assert!(list[1].labels.is_empty());
         assert!(tab_query("review").unwrap().contains("review-requested:@me"));
         assert!(tab_query("everything").is_err());
+    }
+
+    #[test]
+    fn reads_a_repositorys_open_pull_requests() {
+        let page = json!([
+            { "number": 409, "title": "Add a readiness probe", "user": { "login": "bo" }, "state": "open", "draft": true,
+              "created_at": "2026-11-20T08:00:00Z", "updated_at": "2026-11-30T09:00:00Z",
+              "html_url": "https://git.acme.net/acme/shop/pull/409", "labels": [ { "name": "helm", "color": "0e8a16" } ],
+              "base": { "repo": { "full_name": "acme/shop" } } },
+            { "title": "No number" }
+        ]);
+        // Asked in another case: named as GitHub names it
+        let list = pulls("c1", "Acme/Shop", &page);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].repo.as_str(), list[0].number, list[0].draft, list[0].state.as_str()), ("acme/shop", 409, true, "open"));
+        assert_eq!(list[0].labels, vec![Label { name: "helm".into(), color: Some("#0e8a16".into()) }]);
+        assert_eq!(list[0].created_at, "2026-11-20T08:00:00Z");
+    }
+
+    #[test]
+    fn asks_for_checks_under_aliases_and_reads_them_back() {
+        let prs = vec![("acme/shop".to_string(), 412), ("acme/infra".into(), 9), ("acme/shop".into(), 7)];
+        let (query, index) = checks_query(&prs);
+        assert!(query.contains(r#"r0: repository(owner: "acme", name: "shop") { p412: pullRequest(number: 412)"#), "{query}");
+        assert!(query.contains("p7: pullRequest(number: 7)") && query.contains(r#"r1: repository(owner: "acme", name: "infra")"#));
+        assert_eq!(index.len(), 3);
+        let rollup = |state: &str| json!({ "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": state } } } ] } });
+        let data = json!({
+            "r0": { "p412": rollup("FAILURE"), "p7": { "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } } },
+            "r1": { "p9": rollup("SUCCESS") }
+        });
+        let checks = checks_from(&data, &index);
+        assert_eq!(checks.len(), 2);
+        assert_eq!((checks["acme/shop#412"].as_str(), checks["acme/infra#9"].as_str()), ("FAILURE", "SUCCESS"));
     }
 
     #[test]

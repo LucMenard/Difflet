@@ -42,10 +42,23 @@ export interface PrId {
 export interface ListPart {
   connector: string
   items: PrSummary[]
+  /** How many the host says there are, when it says */
+  total: number
+  /** The host has more than `items`: the list was cut */
+  cut: boolean
+  /** What couldn't be read, the rest being there (a repository, a page) */
+  warnings: string[]
   error: AppError | null
 }
 
-export type ListTab = 'review' | 'mine' | 'done'
+/** `all`: every open pull request of the repositories you follow */
+export type ListTab = 'review' | 'mine' | 'all' | 'done'
+
+/** A label (a tag) on a pull request; its colour is `#rrggbb` or none */
+export interface Label {
+  name: string
+  color: string | null
+}
 
 export interface PrSummary {
   connector: string
@@ -58,6 +71,10 @@ export interface PrSummary {
   state: 'open' | 'closed' | 'merged'
   url: string
   comments: number
+  createdAt: string
+  labels: Label[]
+  /** The checks, when the list itself says (GitLab's pipeline); GitHub's are asked apart */
+  checks: string | null
 }
 
 export interface Reviewer {
@@ -280,7 +297,10 @@ export const api = {
     call<Connector>('connector_add', { connector }),
   connectorSetToken: (id: string, token: string) => call<Connector>('connector_set_token', { id, token }),
   connectorRemove: (id: string) => call<void>('connector_remove', { id }),
-  prList: (tab: ListTab) => call<ListPart[]>('pr_list', { tab }),
+  /** `repos`, for `all`: the repositories to list, per connector */
+  prList: (tab: ListTab, repos?: Record<string, string[]>) => call<ListPart[]>('pr_list', { tab, repos: repos ?? null }),
+  /** The checks (CI) of pull requests of one connector, by `repo#number`; none for one without checks */
+  prChecks: (connector: string, prs: { repo: string; number: number }[]) => call<Record<string, string>>('pr_checks', { connector, prs }),
   prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
   prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
 
