@@ -1,0 +1,78 @@
+import { useState } from 'react'
+import { Markdown } from '@/components/Markdown'
+import { Button } from '@/components/ui/button'
+import type { PrDetail, Thread } from '@/lib/api'
+import { ago } from '@/lib/dates'
+import { useApp } from '@/lib/store'
+import { openLink } from '@/lib/links'
+import { showInDiff } from './places'
+
+function ThreadCard({ thread }: { thread: Thread }) {
+  const explain = useApp((s) => s.explain)
+  const first = thread.comments[0]
+  return (
+    <li className="flex flex-col gap-2 border-b px-4 py-3 last:border-b-0">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <button type="button" className="truncate font-mono underline-offset-2 hover:underline" onClick={() => showInDiff(thread.path, thread.line)}>
+          {thread.path}
+          {thread.line ? `:${thread.line}` : ''}
+        </button>
+        {thread.outdated && <span className="rounded bg-muted px-1.5">outdated</span>}
+        {thread.resolved && <span className="rounded bg-muted px-1.5">resolved</span>}
+        <div className="ml-auto flex shrink-0 gap-1">
+          <Button size="xs" variant="outline" onClick={() => explain({ kind: 'thread', thread })}>
+            Explain
+          </Button>
+          {first && (
+            <Button size="xs" variant="ghost" onClick={() => openLink(first.url)}>
+              Reply on GitHub
+            </Button>
+          )}
+        </div>
+      </div>
+      {thread.comments.map((c) => (
+        <div key={c.id} className="flex flex-col gap-0.5">
+          <span className="text-xs">
+            <span className="font-medium">{c.author ?? 'someone'}</span> <span className="text-muted-foreground">· {ago(c.createdAt)}</span>
+          </span>
+          <Markdown text={c.body} />
+        </div>
+      ))}
+    </li>
+  )
+}
+
+/** Review comments people left on GitHub: the open ones, the resolved ones folded away */
+export function Threads({ pr }: { pr: PrDetail }) {
+  const [showResolved, setShowResolved] = useState(false)
+  if (pr.threads.length === 0) return null
+  const open = pr.threads.filter((t) => !t.resolved)
+  const resolved = pr.threads.length - open.length
+  const shown = showResolved ? pr.threads : open
+  return (
+    <section aria-labelledby="threads" className="overflow-hidden rounded-lg border">
+      <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-2">
+        <h2 id="threads" className="text-sm font-semibold">
+          Threads
+        </h2>
+        <span className="text-xs text-muted-foreground">
+          · {open.length} open{resolved ? `, ${resolved} resolved` : ''}
+        </span>
+        {resolved > 0 && (
+          <button type="button" className="ml-auto text-xs text-muted-foreground hover:text-foreground" onClick={() => setShowResolved((s) => !s)}>
+            {showResolved ? 'Hide resolved' : 'Show resolved'}
+          </button>
+        )}
+      </div>
+      {shown.length ? (
+        <ul>
+          {shown.map((t) => (
+            <ThreadCard key={t.id} thread={t} />
+          ))}
+        </ul>
+      ) : (
+        <p className="px-4 py-3 text-sm text-muted-foreground">Every thread is resolved.</p>
+      )}
+    </section>
+  )
+}

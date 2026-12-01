@@ -1,0 +1,24 @@
+{
+  "productName": "PR Reviewer Dev",
+  "identifier": "com.prreviewer.app.dev",
+  "app": {
+    "windows": [
+      {
+        "title": "PR Reviewer Dev",
+        "width": 1280,
+        "height": 800,
+        "resizable": true,
+        "fullscreen": false,
+        "minWidth": 900,
+        "minHeight": 560,
+        "dragDropEnabled": false,
+        "visible": false,
+        "decorations": false,
+        "transparent": true
+      }
+    ]
+  },
+  "bundle": {
+    "icon": ["icons-dev/32x32.png", "icons-dev/128x128.png", "icons-dev/128x128@2x.png", "icons-dev/icon.icns", "icons-dev/icon.ico"]
+  }
+}

@@ -1,0 +1,269 @@
+// Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
+// the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
+import type { Finding, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+
+const SHA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345'
+
+const list: PrSummary[] = [
+  {
+    repo: 'acme/shop',
+    number: 412,
+    title: 'Pin the image digest in tenant values',
+    author: 'ana',
+    updatedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    draft: false,
+    state: 'open',
+    url: 'https://github.com/acme/shop/pull/412',
+    comments: 2,
+  },
+  {
+    repo: 'acme/infra',
+    number: 88,
+    title: 'Move the AKS node pool to Standard_D8s_v5',
+    author: 'bo',
+    updatedAt: new Date(Date.now() - 5 * 3600_000).toISOString(),
+    draft: true,
+    state: 'open',
+    url: 'https://github.com/acme/infra/pull/88',
+    comments: 0,
+  },
+]
+
+const detail: PrDetail = {
+  repo: 'acme/shop',
+  number: 412,
+  title: 'Pin the image digest in tenant values',
+  body: 'Bumps the image to 1.5.0 for every tenant.',
+  url: 'https://github.com/acme/shop/pull/412',
+  state: 'OPEN',
+  draft: false,
+  author: 'ana',
+  headRef: 'ana/pin-digest',
+  headSha: SHA,
+  baseRef: 'main',
+  crossRepository: false,
+  additions: 18,
+  deletions: 16,
+  changedFiles: 2,
+  createdAt: new Date(Date.now() - 86400_000).toISOString(),
+  updatedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+  reviewDecision: 'REVIEW_REQUIRED',
+  reviewers: [
+    { name: 'bo', state: 'APPROVED' },
+    { name: 'luc', state: 'REQUESTED' },
+  ],
+  checks: 'FAILURE',
+  threads: [
+    {
+      id: 'T_1',
+      path: 'charts/shop/values-eu.yaml',
+      line: 12,
+      startLine: null,
+      resolved: false,
+      outdated: false,
+      diffHunk: '@@ -10,4 +10,5 @@ image:',
+      comments: [
+        {
+          id: 'C_1',
+          databaseId: 1,
+          author: 'bo',
+          body: 'Shouldn\'t this be `Always` for a `latest`-style tag?',
+          createdAt: new Date().toISOString(),
+          url: 'https://github.com/acme/shop/pull/412#discussion_r1',
+        },
+      ],
+    },
+  ],
+  warnings: [],
+}
+
+const files: PrFile[] = [
+  {
+    path: 'charts/shop/values-eu.yaml',
+    previousPath: null,
+    status: 'modified',
+    additions: 2,
+    deletions: 1,
+    patch: [
+      '@@ -10,4 +10,5 @@ image:',
+      '   repository: ghcr.io/acme/shop',
+      '-  tag: 1.4.2',
+      '+  tag: 1.5.0',
+      '+  pullPolicy: IfNotPresent',
+      '   resources: {}',
+    ].join('\n'),
+  },
+  {
+    path: 'charts/shop/values-us.yaml',
+    previousPath: null,
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    patch: ['@@ -10,3 +10,3 @@ image:', '   repository: ghcr.io/acme/shop', '-  tag: 1.4.2', '+  tag: 1.5.0'].join('\n'),
+  },
+]
+
+const findings: Finding[] = [
+  {
+    id: 7,
+    severity: 'high',
+    title: 'The tag is not pinned to a digest',
+    file: 'charts/shop/values-eu.yaml',
+    line: 11,
+    endLine: null,
+    body: 'A tag can be pushed again with other content. Pin `1.5.0@sha256:…` so every tenant runs the same image.',
+    suggestion: '  tag: 1.5.0@sha256:<digest>',
+    foundBy: ['security-reviewer', 'code-reviewer'],
+    jobIds: ['a1'],
+    headSha: SHA,
+    at: new Date().toISOString(),
+  },
+  {
+    id: 9,
+    severity: 'low',
+    title: 'values-us.yaml has no pullPolicy',
+    file: 'charts/shop/values-us.yaml',
+    line: 11,
+    endLine: null,
+    body: 'The EU file sets `IfNotPresent` but the US one keeps the chart default.',
+    suggestion: null,
+    foundBy: ['code-reviewer'],
+    jobIds: ['a2'],
+    headSha: SHA,
+    at: new Date().toISOString(),
+  },
+]
+
+const run: Run = {
+  id: 'r131',
+  workflowName: 'Review a pull request',
+  number: 131,
+  state: 'passed',
+  startedAt: new Date(Date.now() - 600_000).toISOString(),
+  endedAt: new Date(Date.now() - 300_000).toISOString(),
+  startedBy: 'PR Reviewer: luc',
+  pullRequest: { headSha: SHA },
+  jobs: [
+    { id: 'a1', stepId: 'code_review', kind: 'agent', state: 'done', output: null, error: null, costUsd: 0.31, superseded: false, scope: '' },
+    { id: 'a2', stepId: 'security_review', kind: 'agent', state: 'done', output: null, error: null, costUsd: 0.27, superseded: false, scope: '' },
+    {
+      id: 'a3',
+      stepId: 'summary',
+      kind: 'agent',
+      state: 'done',
+      output: 'The image tag moves to 1.5.0 in two tenant files; templates are untouched. Safe to merge once the tag is pinned to a digest.',
+      error: null,
+      costUsd: 0.02,
+      superseded: false,
+      scope: '',
+    },
+  ],
+  approvals: [],
+  findingCount: 2,
+  costUsd: 0.6,
+}
+
+const ANSWER = `**In short:** a tag like \`1.5.0\` can be pushed again with different content, so two tenants can run different images under the same name.
+
+**Why it matters here**
+- The chart is deployed to each tenant at a different time.
+- \`IfNotPresent\` keeps whatever image a node already has.
+
+**How to fix it:** pin the digest:
+
+\`\`\`yaml
+tag: 1.5.0@sha256:<digest>
+\`\`\``
+
+const questions = new Map<string, { q: Question; started: number }>()
+const asked = new Map<string, string>()
+const dismissed = new Map<string, string | null>()
+const repos = [{ repo: 'acme/shop', folder: 'C:\\src\\shop' }]
+
+function grow(entry: { q: Question; started: number }): Question {
+  const last = entry.q.turns[entry.q.turns.length - 1]
+  if (entry.q.state === 'running') {
+    const shown = Math.min(ANSWER.length, Math.floor((Date.now() - entry.started) / 8))
+    last.answer = ANSWER.slice(0, shown)
+    if (shown >= ANSWER.length) entry.q.state = 'done'
+  }
+  return structuredClone(entry.q)
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+export async function answer(command: string, args: Record<string, unknown>): Promise<unknown> {
+  await wait(150)
+  switch (command) {
+    case 'github_session':
+    case 'github_sign_in':
+      return { login: 'luc', name: 'Luc', avatarUrl: null }
+    case 'pr_list':
+      return args.tab === 'review' ? list : args.tab === 'mine' ? [] : list.slice(1)
+    case 'pr_detail':
+      return args.number === 412 ? detail : { ...detail, ...list[1], state: 'OPEN', threads: [], checks: null, reviewers: [] }
+    case 'pr_files':
+      return files
+    case 'repos_list':
+      return repos
+    case 'repo_link':
+      return { repo: args.repo, folder: args.folder }
+    case 'item_questions':
+      return Object.fromEntries(asked)
+    case 'dismissed_findings':
+      return Object.fromEntries(dismissed)
+    case 'dismiss_finding':
+      if (args.undo) dismissed.delete(String(args.finding))
+      else dismissed.set(String(args.finding), (args.reason as string | null) ?? null)
+      return null
+    case 'settings':
+      return { reviewWorkflow: 'review-a-pull-request' }
+    case 'sprocket_session':
+    case 'sprocket_sign_in':
+      return { address: 'http://127.0.0.1:47821', reachable: true, version: '0.9.0', agentsReady: true, message: null }
+    case 'sprocket_workflows':
+      return [{ id: 'review-a-pull-request', name: 'Review a pull request', description: 'Reviews for bugs and security holes.' }]
+    case 'sprocket_runs':
+      return args.number === 412 ? [run] : []
+    case 'sprocket_findings':
+      return findings
+    case 'sprocket_start_review':
+      return { ...run, id: 'r132', number: 132, state: 'running', findingCount: 0 }
+    case 'sprocket_ask': {
+      const ask = args.ask as { item: string; agentType: string; question: string; fromJob: string | null }
+      const id = `q${questions.size + 1}`
+      const q: Question = {
+        id,
+        agentType: ask.agentType,
+        state: 'running',
+        turns: [{ question: ask.question, answer: '', at: new Date().toISOString() }],
+        costUsd: 0.04,
+        error: null,
+        fromJob: ask.fromJob,
+        createdAt: new Date().toISOString(),
+      }
+      questions.set(id, { q, started: Date.now() })
+      asked.set(ask.item, id)
+      return grow(questions.get(id)!)
+    }
+    case 'sprocket_question': {
+      const entry = questions.get(String(args.id))
+      if (!entry) throw { kind: 'sprocket', message: 'No such question' }
+      return grow(entry)
+    }
+    case 'sprocket_follow_up': {
+      const entry = questions.get(String(args.id))!
+      entry.q.turns.push({ question: String(args.question), answer: '', at: new Date().toISOString() })
+      entry.q.state = 'running'
+      entry.started = Date.now()
+      return grow(entry)
+    }
+    case 'sprocket_cancel_question': {
+      const entry = questions.get(String(args.id))!
+      entry.q.state = 'stopped'
+      return structuredClone(entry.q)
+    }
+    default:
+      return null
+  }
+}

@@ -1,0 +1,28 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+
+# Tauri
+src-tauri/target
+src-tauri/gen
+
+# Secrets and local-only files: nothing from a developer's machine belongs in the repository
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+.claude/

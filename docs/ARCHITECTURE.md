@@ -1,0 +1,279 @@
+# PR Reviewer: architecture
+
+"PR Reviewer" is a working name. The app helps you review GitHub pull requests. It is the second companion to
+[Sprocket](../../sprocket), next to [Tracket](../../tracket). Tracket is the Jira client, and PR Reviewer is the
+pull request client. Sprocket runs the agents for both.
+
+From PR Reviewer you can:
+
+- read a pull request: its files, its diff, its checks and the comments people left;
+- have Sprocket's agents **review** it, and see their findings on the lines they point to;
+- **explain** a finding, a comment, a line or a file: ask a quick question on the side, with the code at hand, and
+  keep the answer next to the item it is about;
+- post the findings you agree with as review comments, then approve or request changes.
+
+Fixing a finding or a comment with an agent comes after the first slice.
+
+The targeted UI is the canvas "Task & Agent Tracker", page V2, artboards *PR Reviewer: review a pull request* and *PR
+Reviewer: dragging a finding* (<https://claude.ai/artifact/S7Nf5NYeo2puioSakzyojM>). This document says what we build
+first and how.
+
+**Status (2026-12-01):** the first slice is built (list, pane, Review, Explain), except posting and submitting a
+review, drag and drop and the *Viewed* mark. It has run only against made-up data, not yet against GitHub or Sprocket.
+
+## Decisions (2026-11-30)
+
+| Topic | Decision |
+| --- | --- |
+| Shell | Tauri 2 (Rust) + React 19 + TypeScript, the same stack as Tracket and Sprocket (Vite, Tailwind, shadcn, Zustand, TanStack Query). |
+| GitHub access | github.com, with a fine-grained personal access token you paste in Settings. It is kept in Credential Manager, and only the Rust side reads it. |
+| Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. PR Reviewer has no agent runtime of its own. |
+| GitHub writes | Only PR Reviewer writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. |
+| First slice | The PR list, the review pane, **Review** (a Sprocket workflow on the PR) and **Explain** (a quick question). |
+| Sprocket changes | Three staged pull requests on Sprocket (see [Changes to Sprocket](#changes-to-sprocket)). |
+| Platform | Windows only, like the other two apps. |
+
+## The words we use
+
+- **Pull request**, or PR: `owner/repo#412`. It has a head (branch and commit) and a base.
+- **Review**: a Sprocket run of a review workflow on one PR, at one head commit. A PR can have several reviews. The app
+  shows the latest and says when the PR has new commits since.
+- **Finding**: what a reviewer agent reports. It has a severity (High, Medium, Low), a title, a place (file, line or
+  range, or the whole PR) and a body, and sometimes a suggested change.
+- **Thread**: a review comment a person left on GitHub, with its replies.
+- **Item**: a finding or a thread. Both get the same actions: *Explain*, *Post* (for a finding) or *Reply* (for a
+  thread), and *Dismiss*. *Fix* joins them later.
+- **Question**: one quick read-only exchange with an agent about an item, a line, a file or the whole PR. It is not a
+  run: no steps, no approvals. You can ask follow-ups, which continue the same agent session.
+- **Checkout**: the local folder where agents read the PR's code: a git worktree of the repository at the PR's head.
+- **Your review**: the comments you chose to post, kept as drafts in PR Reviewer until you submit them all at once with
+  Approve, Request changes or Comment.
+
+## Components
+
+```
+ ┌───────────────────── PR Reviewer (new) ─────────────────────┐
+ │ React UI ──invoke──> Rust                                   │
+ │                       ├─ GitHub client (PAT in keychain) ───┼──> api.github.com
+ │                       ├─ checkouts (git worktree)           │
+ │                       ├─ SQLite: item state, questions      │
+ │                       └─ Sprocket client ───────────────────┼──┐ HTTP 127.0.0.1:47821
+ └─────────────────────────────────────────────────────────────┘  │ Authorization: Bearer <token>
+                                                                  ▼
+ ┌─────────────────────── Sprocket (existing) ───────────────────────┐
+ │ Rust core: engine, runs, findings, questions, HTTP API            │
+ │   └─ Agent host (Node): Agent SDK sessions in the checkout        │
+ └───────────────────────────────────────────────────────────────────┘
+```
+
+Tracket and PR Reviewer don't talk to each other in the first slice. A PR links to a Jira ticket by the key in its
+branch or title, and "Open in Tracket" comes later.
+
+### Rust side (`src-tauri`)
+
+The interface makes no network calls. Every GitHub and Sprocket call goes through Rust commands, so the CSP stays
+closed and neither token reaches the WebView.
+
+- **GitHub client** (`reqwest`). It uses REST for PRs, files, diffs, checks and reviews, and GraphQL for review
+  threads (REST doesn't say whether a thread is resolved).
+  - The token is a fine-grained PAT, kept under `com.prreviewer.app` / `github`. It needs *Pull requests: read and
+    write*, *Contents: read* and *Metadata: read*, on the repositories you choose. For checks, GitHub's docs disagree
+    on whether a fine-grained token can read the Checks API. If it can't, the app reads the head commit's
+    `statusCheckRollup` over GraphQL, with *Commit statuses: read*. We settle this on the first real call.
+  - A fine-grained token covers the repositories of one owner (you or one organization). So the tabs show PRs from
+    that owner only. Repositories under several organizations would need one token each, which comes later if needed.
+  - The list's tabs are GitHub searches: *To review* is `review-requested:@me`, *Mine* is `author:@me`, *Done* is
+    PRs you reviewed that are now merged or closed. *Agents* lists the PRs that have a Sprocket review.
+  - The *Viewed* mark per file exists only in GraphQL (`markFileAsViewed`, `unmarkFileAsViewed`).
+  - Responses are cached in memory with their ETag, so polling a PR costs little against the rate limit.
+- **Sprocket client.** A copy of Tracket's `src-tauri/src/sprocket.rs`: sign in with the token Sprocket keeps in the
+  keychain (`sprocket` / `api-token`), `http://` for loopback only, and `https://` everywhere else.
+- **Checkouts.** Agents need the PR's code on disk. Settings › Repositories maps each GitHub repository to a local
+  clone. For a PR, the app makes or updates a worktree at `<clone>/.claude/worktrees/pr-<number>`:
+  - `git fetch origin pull/<number>/head`, then a worktree on a detached HEAD at that commit;
+  - the base branch fetched too, as `origin/<baseRef>`, which is what Sprocket tells agents to diff against
+    (`git diff origin/<baseRef>...HEAD`);
+  - made again at the new head when the PR has moved, unless an agent is working in it;
+  - never touched when it has changes git doesn't know about (the same rule as Tracket's Start working).
+
+  A detached HEAD is enough for reading. Fix will need a branch that tracks the PR's head, and forks will make that
+  harder. That is a reason to leave Fix for later.
+- **SQLite** (`rusqlite`). It keeps what is ours: your draft comments, items you dismissed (with a reason), which
+  finding became which GitHub comment, the questions and their answers, the repository mapping. Findings themselves stay in Sprocket.
+
+### UI (`src`)
+
+The screens follow the canvas:
+
+1. **The list** on the left: tabs *To review*, *Mine*, *Agents*, *Done*, a search, and per PR its checks and its agent
+   state (*Reviewing*, *Needs you*, *Review failed*).
+2. **The PR pane:**
+   - the header: title, branch, *Review with Sprocket*, *Open on GitHub*, *Refresh*;
+   - the fields: author, checks, size, Jira key, reviewers;
+   - **Agent review**: the run's steps as chips (from Sprocket's run view), the summary, and the findings with
+     *Explain*, *Post* and *Dismiss*;
+   - **Threads**: open review threads from people, with *Explain* and *Reply*;
+   - **Files** and **the diff**, with findings and threads shown under the lines they point to, and a *Viewed* mark
+     per file (GitHub's own);
+   - **Your review**: the count of comments ready, then *Request changes*, *Comment* or *Approve*.
+3. **The question panel**: it opens on the side when you explain something. It shows the item, the answer as it
+   comes, and a box for follow-ups. Questions stay attached to their item.
+4. **Drag and drop**: dragging a PR, an item or a file shows the canvas's overlay of targets. The first slice keeps
+   only the targets it can do:
+
+   | Dragged | Targets in the first slice | Later |
+   | --- | --- | --- |
+   | A PR | The review workflows Sprocket offers for PRs, *Approve*, *Request changes* | *Request a reviewer*, *Link to Jira ticket* |
+   | A finding | *Explain it*, *Post as review comment*, *Dismiss* | *Ask Builder to fix*, *Find it elsewhere*, *Create Jira ticket* |
+   | A thread | *Explain it*, *Reply* | *Fix it* |
+   | A file | *Explain this file*, *Review only this file*, *Mark as viewed* | *Write tests for it*, *Ask the code owner* |
+
+   Every action is also a button or a menu entry. Dragging is a shortcut, never the only way.
+5. **Settings**: GitHub token, Sprocket sign-in, repository mapping, the default review workflow.
+
+## How the first slice works
+
+### Review
+
+1. You click *Review with Sprocket*, or drop the PR on a workflow.
+2. PR Reviewer makes or updates the checkout.
+3. It starts the run: `POST /v1/runs` with the workflow, the PR as subject (`pullRequest: {repo, number, title, url,
+   headSha, baseRef}`), the checkout folder, and `startedBy` as `PR Reviewer: <your name>` (Sprocket shows "Started
+   from PR Reviewer" for it).
+4. While a review runs and its PR is open, it polls `GET /v1/runs?pr=owner%2Frepo%23412` every few seconds, and
+   `GET /v1/runs/{id}/findings` when its `findingCount` changes (lists of runs carry only the count).
+5. Findings show in the pane and in the diff. A finding whose line is no longer in the diff (the PR moved on) is shown
+   as *outdated*, as GitHub does with comments.
+
+Sprocket ships a workflow for this, *Review a pull request*, offered for PRs (part of S2). Its `code-reviewer` and
+`security-reviewer` steps run in parallel and report findings. A last step writes the paragraph at the top: no agent
+type does that today, so S2 adds a small `summarizer` (Read only, a cheap model).
+
+What keeps the reviewers from writing to the PR:
+
+- Their agent types have `mcp: []`, so a GitHub MCP server the user has set up isn't loaded.
+- They have `Bash`, which they need for `git diff`, `git log` and `git show`. With `ask: before-writes`, every `Bash`
+  call is a tool ask today, and a review would stop at each one. S1 lets an agent type allow a short list of read-only
+  git commands without asking. Any other command, `gh pr comment` or `git push` included, still waits for your
+  approval in Sprocket.
+
+### Explain
+
+1. You click *Explain* on an item, a diff line or a file, or drop it on *Explain it*, and you can add your own
+   question ("why is this a problem here?").
+2. PR Reviewer makes sure the checkout exists, then calls `POST /v1/questions` with:
+   - the context it builds: the item, its diff hunk, the file path and line, the PR's title and description;
+   - your question, or by default "Explain what this is about, why it matters here, and how it could be fixed";
+   - the folder, and the PR as subject.
+3. It polls `GET /v1/questions/{id}` and shows the answer as it grows. A follow-up is
+   `POST /v1/questions/{id}/follow-ups`, which continues the same agent session.
+4. The question and its answers are saved with the item, so you don't pay for the same explanation twice.
+
+An explanation never changes a file. Sprocket runs it with read-only tools whatever the agent type allows (see S3).
+
+### Post and submit
+
+- *Post* adds the finding to your drafts, on its line, with its title and body as the comment. Drafts stay in PR
+  Reviewer's SQLite, so you can edit or undo one, and nobody sees them yet.
+- *Request changes*, *Comment* and *Approve* open a dialog that lists the drafts and lets you edit them. Then one call,
+  `POST /repos/{o}/{r}/pulls/{n}/reviews` with `event` and `comments`, creates and submits the review with all of
+  them.
+  - Why not a pending review on GitHub: REST can't add a comment to a pending review (only GraphQL can), and GitHub
+    allows one pending review per person per PR, so a review you started on github.com would get in the way.
+- *Reply* on a thread posts at once, after you confirm the text.
+- A finding's text and its suggested change come from an agent that read the PR author's code, so they are
+  untrusted: a suggestion is shown as a diff and posted only as a GitHub suggestion you choose to post, never applied.
+- *Dismiss* is local: it hides the finding and keeps your reason. A later slice can send dismissals back to the
+  reviewer's instructions ("Dismiss: hide it and teach the agent" on the canvas).
+
+## Changes to Sprocket
+
+Three staged pull requests on Sprocket, in this order. Tracket keeps working unchanged after each one.
+
+**S1: a pull request as the subject of a run.** Merged in Sprocket (#7).
+- `POST /v1/runs` takes `pullRequest: {repo, number, title, url, headSha, baseRef}` instead of `ticket` (exactly one
+  of the two, or neither as today).
+- `GET /v1/runs?pr=owner%2Frepo%23412` lists a PR's runs, latest first. `GET /v1/tickets` keeps listing ticket runs only,
+  so PR runs don't show up in Tracket.
+- A workflow says it is offered for PRs with `offerForPullRequests: true`, and `GET /v1/workflows?for=pr` lists them.
+  Its steps can read `{{ pr.number }}`, `{{ pr.baseRef }}` and the rest.
+- Sprocket's Runs view shows the PR where it shows the ticket today.
+- **The PR's code is untrusted.** The checkout is someone else's branch, with its own `.claude/` settings, hooks and
+  `CLAUDE.md`. Today the agent host loads `user` and `project` settings for every job. A job on a PR loads `user`
+  settings only, so a PR can't add hooks or allow rules to the session that reviews it.
+- An agent type can list read-only shell commands it may run without asking (`allowBash: ["git diff *", "git log *",
+  "git show *", "git blame *"]`), checked in the agent host's `PreToolUse` hook. Commands joined with `;`, `&&`, `|`
+  or redirections don't match and are asked about.
+
+**S2: findings.** Merged in Sprocket (#8).
+- The agent host serves a `report_finding` tool on its own MCP server, next to `post_note`:
+  `{severity: high|medium|low, title, file?, line?, endLine?, body, suggestion?}`. A step turns it on with
+  `findings: true`, and the tool is read-only as far as approval policies go.
+- The agent host only creates its own MCP server when `needsServer` says so (a board, colleagues or a team), and an
+  agent with `mcp: []` and no server gets `disallowedTools: ['mcp__*']`, which would block `report_finding` too. So
+  `needsServer` also counts `findings: true`, and those jobs get `strictMcpConfig` like board jobs do.
+- S2 also adds the *Review a pull request* workflow file and the `summarizer` agent type.
+- The core keeps findings in a `findings` table, per job, with the head commit they were made at.
+  `GET /v1/runs/{id}/findings` returns them, superseded jobs left out.
+- The engine merges findings from parallel reviewers that point to the same place with the same title, and keeps who
+  found each.
+- Why a tool rather than a JSON output field: output fields are text, number, yes/no or a list of text, with no list
+  of objects. A tool also lets the agent report as it goes, so findings appear before the job ends.
+
+**S3: questions.** Merged in Sprocket.
+- `POST /v1/questions {agentType, folder, context, question, pullRequest?, ticket?}` → `{id}`. It starts one agent
+  session in the folder, outside any run.
+- `GET /v1/questions/{id}` → `{state, turns: [{question, answer}], costUsd, error}`, the last `answer` growing while
+  the agent writes.
+- `POST /v1/questions/{id}/follow-ups {question}` resumes the same SDK session.
+- `POST /v1/questions/{id}/cancel`.
+- Whatever the agent type says, a question runs with read-only tools (`Read`, `Grep`, `Glob`, and no `Bash`), no MCP servers, no board, and policy *Never*, as nothing it can do needs asking. It shows in Sprocket's
+  activity log with its cost.
+- Optional `fromJob`: for a finding, the question can resume the reviewer's own session (forked, so the job stays as it
+  was) instead of starting fresh. The agent then knows why it flagged the line, which is closer to a "/btw" than a
+  fresh session that has to work it out again. It costs more context. Whether to make it the default for findings is
+  an open decision.
+- Tracket can use it later for "ask about this ticket".
+
+## What PR Reviewer calls
+
+| Where | Call | For |
+| --- | --- | --- |
+| GitHub | `GET /search/issues`, `GET /repos/{o}/{r}/pulls/{n}`, `/files`, `/reviews`, checks | The list and the pane |
+| GitHub | GraphQL `pullRequest.reviewThreads`, `statusCheckRollup` if needed | Threads, resolved or not; checks |
+| GitHub | GraphQL `markFileAsViewed`, `unmarkFileAsViewed` | The *Viewed* mark |
+| GitHub | `POST /repos/{o}/{r}/pulls/{n}/reviews` with `event` and `comments` | Your review, in one call |
+| GitHub | `POST .../comments/{id}/replies` | Reply on a thread |
+| Sprocket | `GET /v1/health`, `GET /v1/workflows?for=pr` | Sign-in, the workflow menu |
+| Sprocket | `POST /v1/runs`, `GET /v1/runs?pr=`, `GET /v1/runs/{id}/findings` | Review |
+| Sprocket | `POST /v1/runs/{id}/cancel`, `POST /v1/jobs/{id}/retry`, `POST /v1/runs/{id}/show` | Run actions, "Open in Sprocket" |
+| Sprocket | `POST /v1/questions`, `GET /v1/questions/{id}`, follow-ups, cancel | Explain |
+
+## Your data
+
+- **To GitHub:** what you post: comments, replies, review decisions. Nothing else is written.
+- **To Sprocket:** the PR's repository, number, title, link, head commit and base branch, the checkout folder, and the
+  text of the item you ask about with its diff hunk. Sprocket's agents read the checkout on disk and send what they
+  need to Anthropic, as for any Claude Code session.
+- **Kept locally:** item state, questions and answers, the repository mapping, in the app's SQLite file. Tokens stay in
+  Credential Manager.
+
+## Later
+
+- **Fix**: *Ask Builder to fix* on a finding or a thread. It needs a checkout on a branch that tracks the PR's head,
+  a fixer that pushes a commit (so a git push the user allows), and handling for PRs from forks.
+- File actions: *Write tests for it*, *Ask the code owner*.
+- *Find it elsewhere* across repositories, *Create Jira ticket* through Tracket.
+- Dismissals that teach the reviewer, Windows notifications, a push stream from Sprocket instead of polling.
+- GitHub Enterprise hosts.
+
+## Open decisions
+
+- **The name.**
+- **Where review workflows live.** In Sprocket's `workflows/` folder like the others, or in the repository under review
+  (`.sprocket/workflows/`), so each repository has its own checks (Helm, Terraform…).
+- **Large PRs.** The canvas's example has 16 files that change the same line. The summariser should group findings
+  like "same in 14 tenant files", but whether the engine or the agent does the grouping is open.
+- **Explain from the reviewer's session** (`fromJob` in S3) by default for findings, or a fresh session every time.
+- **Cost.** A review of a large PR can cost more than it is worth. A limit per review, in dollars, set on the workflow,
+  may be needed.

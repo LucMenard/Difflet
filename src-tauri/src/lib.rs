@@ -1,0 +1,89 @@
+#![recursion_limit = "256"]
+
+mod checkout;
+mod db;
+mod error;
+mod github;
+mod sprocket;
+
+use tauri::Manager;
+
+/// How long the hidden window waits for its page before showing anyway.
+const SHOW_WINDOW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The window starts hidden (see tauri.conf.json) and is shown once its page has loaded, so the first thing on screen
+/// is the loader in index.html rather than an empty white window. If the page never reports being loaded, the window
+/// shows after `SHOW_WINDOW_AFTER` all the same.
+fn show_window_when_ready(app: &tauri::App) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let late = window.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SHOW_WINDOW_AFTER);
+        let _ = late.show();
+    });
+    let background = match window.theme() {
+        Ok(tauri::Theme::Dark) => tauri::window::Color(25, 25, 25, 255),
+        _ => tauri::window::Color(255, 255, 255, 255),
+    };
+    // A cosmetic touch: the app works the same without it
+    let _ = window.set_background_color(Some(background));
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(github::build_http_client())
+        .manage(github::GitHub::default())
+        .manage(sprocket::SprocketHttp::new())
+        .invoke_handler(tauri::generate_handler![
+            github::github_sign_in,
+            github::github_session,
+            github::github_sign_out,
+            github::pr_list,
+            github::pr_detail,
+            github::pr_files,
+            checkout::repos_list,
+            checkout::repo_link,
+            checkout::repo_unlink,
+            db::item_questions,
+            db::dismissed_findings,
+            db::dismiss_finding,
+            db::settings,
+            db::set_setting,
+            sprocket::sprocket_sign_in,
+            sprocket::sprocket_session,
+            sprocket::sprocket_sign_out,
+            sprocket::sprocket_workflows,
+            sprocket::sprocket_runs,
+            sprocket::sprocket_findings,
+            sprocket::sprocket_start_review,
+            sprocket::sprocket_cancel_run,
+            sprocket::sprocket_show_run,
+            sprocket::sprocket_ask,
+            sprocket::sprocket_question,
+            sprocket::sprocket_follow_up,
+            sprocket::sprocket_cancel_question,
+        ])
+        .setup(|app| {
+            if cfg!(debug_assertions) {
+                app.handle().plugin(tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build())?;
+            }
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let db = db::Db::open(&dir.join("pr-reviewer.db")).map_err(|e| e.message)?;
+            app.manage(db);
+            show_window_when_ready(app);
+            Ok(())
+        })
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                let _ = webview.window().show();
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while building tauri application");
+}
