@@ -1,9 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, MessageCircleQuestion, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, MessageCircleQuestion, RefreshCw } from 'lucide-react'
+import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { messageOf, type PrDetail, type PrFile, type PrId } from '@/lib/api'
+import { CHECKS } from '@/lib/checks'
 import { ago } from '@/lib/dates'
+import { useLayout } from '@/lib/layout'
 import { prKey } from '@/lib/queries'
 import { openLink } from '@/lib/links'
 import { useApp, type PrTab } from '@/lib/store'
@@ -14,14 +17,6 @@ import { ReviewButton } from './ReviewButton'
 import { Threads } from './Threads'
 import { YourReview } from './YourReview'
 import { usePr } from './usePr'
-
-const CHECKS: Record<string, { label: string; color: string }> = {
-  SUCCESS: { label: 'Passing', color: 'var(--ok)' },
-  FAILURE: { label: 'Failing', color: 'var(--sev-high)' },
-  ERROR: { label: 'Failing', color: 'var(--sev-high)' },
-  PENDING: { label: 'Running', color: 'var(--sev-medium)' },
-  EXPECTED: { label: 'Waiting', color: 'var(--sev-medium)' },
-}
 
 const REVIEW_STATES: Record<string, string> = {
   APPROVED: 'approved',
@@ -67,6 +62,29 @@ function Fields({ pr, files }: { pr: PrDetail; files: PrFile[] | undefined }) {
   )
 }
 
+/** The pull request's description, as its author wrote it. It folds, and stays folded for the next pull requests. */
+function Description({ pr }: { pr: PrDetail }) {
+  const open = useLayout((s) => s.description)
+  const toggle = useLayout((s) => s.toggleDescription)
+  return (
+    <section aria-labelledby="description" className="overflow-hidden rounded-lg border">
+      <h2 id="description" className={cn('bg-muted/40', open && 'border-b')}>
+        <button type="button" aria-expanded={open} aria-controls="description-text" onClick={toggle} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent/60">
+          {open ? <ChevronDown className="size-4 text-muted-foreground" aria-hidden /> : <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
+          <span className="text-sm font-semibold">Description</span>
+          {pr.author && <span className="text-xs font-normal text-muted-foreground">· by {pr.author}</span>}
+        </button>
+      </h2>
+      {open && (
+        <div id="description-text">
+          {/* The author's text: shown as sanitized Markdown, without its images */}
+          {pr.body.trim() ? <Markdown text={pr.body} className="px-4 py-3" /> : <p className="px-4 py-3 text-sm text-muted-foreground">No description.</p>}
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function PrPane({ id }: { id: PrId }) {
   const state = usePr(id)
   const { detail } = state
@@ -100,10 +118,13 @@ export function PrPane({ id }: { id: PrId }) {
     { id: 'files', label: 'Files', badge: String(state.files.data?.length ?? pr.changedFiles) },
   ]
 
+  // The Overview reads as a column; Files takes the width, for long lines and several panels
+  const column = cn('mx-auto w-full px-6', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')
+
   return (
-    // The Overview reads as a column; Files takes the width, for long lines and several panels
-    <div className={cn('mx-auto flex flex-col gap-5 px-6 pt-5 pb-16', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')}>
-      <header className="flex flex-col gap-3">
+    // The header and Your review stay in place: only the tab between them scrolls
+    <div className="flex h-full flex-col">
+      <header className={cn(column, 'flex shrink-0 flex-col gap-3 pt-5')}>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono">
             {pr.repo}
@@ -158,22 +179,30 @@ export function PrPane({ id }: { id: PrId }) {
           )}
         </div>
       </header>
-      {tab === 'overview' ? (
-        <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className="flex flex-col gap-5">
-          <Fields pr={pr} files={state.files.data} />
-          {pr.warnings.length > 0 && (
-            <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
-          )}
-          {/* Without Sprocket, what it offers isn't there at all */}
-          {state.connected && <AgentReview state={state} pr={pr} />}
-          <Threads id={id} pr={pr} />
+      {/* A tab starts at its top (the key), and is a size container: the file list is as tall as what shows of it */}
+      <div key={tab} className="min-h-0 flex-1 overflow-y-auto [container-type:size]">
+        {tab === 'overview' ? (
+          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'flex flex-col gap-5 py-5')}>
+            <Fields pr={pr} files={state.files.data} />
+            {pr.warnings.length > 0 && (
+              <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
+            )}
+            <Description pr={pr} />
+            {/* Without Sprocket, what it offers isn't there at all */}
+            {state.connected && <AgentReview state={state} pr={pr} />}
+            <Threads id={id} pr={pr} />
+          </div>
+        ) : (
+          <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" className={cn(column, 'py-5')}>
+            <FilesTab state={state} pr={pr} />
+          </div>
+        )}
+      </div>
+      <footer className="shrink-0 border-t">
+        <div className={column}>
+          <YourReview state={state} pr={pr} />
         </div>
-      ) : (
-        <div role="tabpanel" id="panel-files" aria-labelledby="tab-files">
-          <FilesTab state={state} pr={pr} />
-        </div>
-      )}
-      <YourReview state={state} pr={pr} />
+      </footer>
     </div>
   )
 }

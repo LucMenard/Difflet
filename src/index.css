@@ -450,3 +450,12 @@
   content-visibility: auto;
   contain-intrinsic-size: auto 12rem;
 }
+/* A task list item: its checkbox stands in for the bullet */
+.answer li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -1.25em;
+}
+.answer li > input[type='checkbox'] {
+  margin-right: 0.4em;
+  vertical-align: -0.1em;
+}

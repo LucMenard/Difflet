@@ -243,7 +243,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
           <ul
             aria-label="Changed files"
             style={{ width: fileW }}
-            className="sticky top-2 max-h-[calc(100vh-7rem)] shrink-0 overflow-y-auto rounded-lg border p-1"
+            className="sticky top-0 max-h-[calc(100cqh-2.5rem)] shrink-0 overflow-y-auto rounded-lg border p-1"
           >
             {list.map((f) => (
               <li key={f.path}>
