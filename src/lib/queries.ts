@@ -1,9 +1,9 @@
 // The data the screens read, through TanStack Query: what to poll and how often.
 import { useQuery } from '@tanstack/react-query'
-import { api, type ListTab, type Run } from './api'
+import { api, type ListTab, type PrId, type Run } from './api'
 
-export function useGitHubSession() {
-  return useQuery({ queryKey: ['github-session'], queryFn: api.githubSession, staleTime: 5 * 60_000 })
+export function useConnectors() {
+  return useQuery({ queryKey: ['connectors'], queryFn: api.connectors, staleTime: Infinity })
 }
 
 export function useSprocketSession() {
@@ -14,12 +14,15 @@ export function usePrList(tab: ListTab, enabled: boolean) {
   return useQuery({ queryKey: ['prs', tab], queryFn: () => api.prList(tab), enabled, refetchInterval: 2 * 60_000 })
 }
 
-export function usePrDetail(repo: string, number: number) {
-  return useQuery({ queryKey: ['pr', repo, number], queryFn: () => api.prDetail(repo, number), refetchInterval: 60_000 })
+/** A pull request's place in query keys */
+export const prKey = (id: PrId) => [id.connector, id.repo, id.number] as const
+
+export function usePrDetail(id: PrId) {
+  return useQuery({ queryKey: ['pr', ...prKey(id)], queryFn: () => api.prDetail(id), refetchInterval: 60_000 })
 }
 
-export function usePrFiles(repo: string, number: number) {
-  return useQuery({ queryKey: ['files', repo, number], queryFn: () => api.prFiles(repo, number), refetchInterval: 60_000 })
+export function usePrFiles(id: PrId) {
+  return useQuery({ queryKey: ['files', ...prKey(id)], queryFn: () => api.prFiles(id), refetchInterval: 60_000 })
 }
 
 export function useSettings() {
@@ -39,10 +42,10 @@ export function isActive(run: Run | undefined): boolean {
   return !!run && (run.state === 'running' || run.state === 'waiting')
 }
 
-export function useRuns(repo: string, number: number, enabled: boolean) {
+export function useRuns(id: PrId, enabled: boolean) {
   return useQuery({
-    queryKey: ['runs', repo, number],
-    queryFn: () => api.runs(repo, number),
+    queryKey: ['runs', ...prKey(id)],
+    queryFn: () => api.runs(id),
     enabled,
     refetchInterval: (query) => (isActive(query.state.data?.[0]) ? 4000 : 60_000),
   })
@@ -59,12 +62,12 @@ export function useFindings(run: Run | undefined) {
   })
 }
 
-export function useDismissed(repo: string, number: number) {
-  return useQuery({ queryKey: ['dismissed', repo, number], queryFn: () => api.dismissedFindings(repo, number) })
+export function useDismissed(id: PrId) {
+  return useQuery({ queryKey: ['dismissed', ...prKey(id)], queryFn: () => api.dismissedFindings(id) })
 }
 
-export function useItemQuestions(repo: string, number: number) {
-  return useQuery({ queryKey: ['item-questions', repo, number], queryFn: () => api.itemQuestions(repo, number) })
+export function useItemQuestions(id: PrId) {
+  return useQuery({ queryKey: ['item-questions', ...prKey(id)], queryFn: () => api.itemQuestions(id) })
 }
 
 export function useQuestion(id: string | undefined) {

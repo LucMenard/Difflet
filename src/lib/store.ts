@@ -1,11 +1,9 @@
 // What the window shows: the pull request picked, the item being explained, the settings dialog.
 import { create } from 'zustand'
+import type { PrId } from './api'
 import type { Item } from './items'
 
-export interface Picked {
-  repo: string
-  number: number
-}
+export type Picked = PrId
 
 interface AppState {
   picked: Picked | null

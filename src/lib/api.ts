@@ -19,15 +19,36 @@ export function messageOf(e: unknown): string {
   return String(e)
 }
 
-export interface GitHubUser {
+export type ConnectorKind = 'github' | 'gitlab'
+
+/** One account on one code host; its token stays on the Rust side */
+export interface Connector {
+  id: string
+  kind: ConnectorKind
+  name: string
+  /** The host's web address: `https://github.com`, `https://gitlab.example.com` */
+  web: string
   login: string
-  name: string | null
-  avatarUrl: string | null
+}
+
+/** A pull request (a merge request on GitLab), wherever it lives */
+export interface PrId {
+  connector: string
+  repo: string
+  number: number
+}
+
+/** One connector's part of a list tab, or why it couldn't be read */
+export interface ListPart {
+  connector: string
+  items: PrSummary[]
+  error: AppError | null
 }
 
 export type ListTab = 'review' | 'mine' | 'done'
 
 export interface PrSummary {
+  connector: string
   repo: string
   number: number
   title: string
@@ -46,7 +67,6 @@ export interface Reviewer {
 
 export interface ThreadComment {
   id: string
-  databaseId: number | null
   author: string | null
   body: string
   createdAt: string
@@ -65,6 +85,7 @@ export interface Thread {
 }
 
 export interface PrDetail {
+  connector: string
   repo: string
   number: number
   title: string
@@ -99,6 +120,7 @@ export interface PrFile {
 }
 
 export interface RepoFolder {
+  connector: string
   repo: string
   folder: string
 }
@@ -188,6 +210,7 @@ export interface Question {
 
 /** The pull request as Sprocket takes it */
 export interface PrRef {
+  connector: string
   repo: string
   number: number
   title: string
@@ -214,22 +237,23 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const api = {
-  githubSignIn: (token: string) => call<GitHubUser>('github_sign_in', { token }),
-  githubSession: () => call<GitHubUser | null>('github_session'),
-  githubSignOut: () => call<void>('github_sign_out'),
-  prList: (tab: ListTab) => call<PrSummary[]>('pr_list', { tab }),
-  prDetail: (repo: string, number: number) => call<PrDetail>('pr_detail', { repo, number }),
-  prFiles: (repo: string, number: number) => call<PrFile[]>('pr_files', { repo, number }),
+  connectors: () => call<Connector[]>('connectors_list'),
+  connectorAdd: (connector: { kind: ConnectorKind; name: string | null; address: string | null; token: string }) =>
+    call<Connector>('connector_add', { connector }),
+  connectorSetToken: (id: string, token: string) => call<Connector>('connector_set_token', { id, token }),
+  connectorRemove: (id: string) => call<void>('connector_remove', { id }),
+  prList: (tab: ListTab) => call<ListPart[]>('pr_list', { tab }),
+  prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
+  prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
 
   reposList: () => call<RepoFolder[]>('repos_list'),
-  repoLink: (repo: string, folder: string) => call<RepoFolder>('repo_link', { repo, folder }),
-  repoUnlink: (repo: string) => call<void>('repo_unlink', { repo }),
+  repoLink: (connector: string, repo: string, folder: string) => call<RepoFolder>('repo_link', { connector, repo, folder }),
+  repoUnlink: (connector: string, repo: string) => call<void>('repo_unlink', { connector, repo }),
 
-  itemQuestions: (repo: string, number: number) => call<Record<string, string>>('item_questions', { repo, number }),
-  dismissedFindings: (repo: string, number: number) =>
-    call<Record<string, string | null>>('dismissed_findings', { repo, number }),
-  dismissFinding: (repo: string, number: number, finding: string, reason: string | null, undo: boolean) =>
-    call<void>('dismiss_finding', { repo, number, finding, reason, undo }),
+  itemQuestions: (id: PrId) => call<Record<string, string>>('item_questions', { ...id }),
+  dismissedFindings: (id: PrId) => call<Record<string, string | null>>('dismissed_findings', { ...id }),
+  dismissFinding: (id: PrId, finding: string, reason: string | null, undo: boolean) =>
+    call<void>('dismiss_finding', { ...id, finding, reason, undo }),
   settings: () => call<Record<string, string>>('settings'),
   setSetting: (key: 'reviewWorkflow' | 'explainAgent', value: string | null) => call<void>('set_setting', { key, value }),
 
@@ -237,7 +261,7 @@ export const api = {
   sprocketSession: () => call<SprocketSession | null>('sprocket_session'),
   sprocketSignOut: () => call<void>('sprocket_sign_out'),
   workflows: () => call<Workflow[]>('sprocket_workflows'),
-  runs: (repo: string, number: number) => call<Run[]>('sprocket_runs', { repo, number }),
+  runs: (id: PrId) => call<Run[]>('sprocket_runs', { ...id }),
   findings: (runId: string) => call<Finding[]>('sprocket_findings', { runId }),
   startReview: (workflow: string, pullRequest: PrRef, startedBy: string, busy: boolean) =>
     call<Run>('sprocket_start_review', { review: { workflow, pullRequest, startedBy, busy } }),

@@ -1,10 +1,10 @@
-import { GitPullRequest, GitPullRequestDraft, GitMerge, Search, Settings } from 'lucide-react'
+import { GitMerge, GitPullRequest, GitPullRequestDraft, Search, Settings } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { messageOf, type ListTab, type PrSummary } from '@/lib/api'
+import { messageOf, type Connector, type ListTab, type PrSummary } from '@/lib/api'
 import { ago } from '@/lib/dates'
-import { useGitHubSession, usePrList, useSprocketSession } from '@/lib/queries'
+import { useConnectors, usePrList, useSprocketSession } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
@@ -21,45 +21,48 @@ function PrIcon({ pr }: { pr: PrSummary }) {
   return <GitPullRequest aria-label="Open" className="size-3.5 text-[var(--ok)]" />
 }
 
-function Row({ pr, current, onPick }: { pr: PrSummary; current: boolean; onPick: () => void }) {
+/** `#412` on GitHub, `!12` on GitLab, as each host writes them */
+export function numberMark(url: string, number: number): string {
+  return `${url.includes('/merge_requests/') ? '!' : '#'}${number}`
+}
+
+function Row({ pr, connector, current, onPick }: { pr: PrSummary; connector: Connector | undefined; current: boolean; onPick: () => void }) {
   return (
     <li>
       <button
         type="button"
         onClick={onPick}
         aria-current={current ? 'true' : undefined}
-        className={cn(
-          'flex w-full flex-col gap-1 border-b px-3.5 py-2.5 text-left transition-colors hover:bg-accent/60',
-          current && 'bg-accent',
-        )}
+        className={cn('flex w-full flex-col gap-1 border-b px-3.5 py-2.5 text-left transition-colors hover:bg-accent/60', current && 'bg-accent')}
       >
         <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <PrIcon pr={pr} />
           <span className="truncate font-mono">
-            {pr.repo}#{pr.number}
+            {pr.repo}
+            {numberMark(pr.url, pr.number)}
           </span>
           <span className="ml-auto shrink-0">{ago(pr.updatedAt)}</span>
         </span>
         <span className="line-clamp-2 text-sm font-medium">{pr.title}</span>
-        <span className="text-xs text-muted-foreground">{pr.author ?? 'unknown'}</span>
+        <span className="flex gap-1.5 text-xs text-muted-foreground">
+          <span>{pr.author ?? 'unknown'}</span>
+          {connector && <span className="truncate">· {connector.name}</span>}
+        </span>
       </button>
     </li>
   )
 }
 
-function Footer() {
-  const github = useGitHubSession()
+function Footer({ connectors }: { connectors: Connector[] }) {
   const sprocket = useSprocketSession()
   const openSettings = useApp((s) => s.openSettings)
-  const who = github.data?.name ?? github.data?.login
   const sprocketState = sprocket.data ? (sprocket.data.reachable ? 'Sprocket connected' : 'Sprocket not answering') : 'Sprocket not set up'
+  const hosts = connectors.length === 0 ? 'No connector' : connectors.length === 1 ? `${connectors[0].login} on ${connectors[0].name}` : `${connectors.length} connectors`
   return (
     <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{who ?? 'Not signed in'}</span>
-        <span className="truncate text-xs text-muted-foreground">
-          {github.data ? 'GitHub' : 'GitHub not set up'} · {sprocketState}
-        </span>
+        <span className="truncate text-sm">{hosts}</span>
+        <span className="truncate text-xs text-muted-foreground">{sprocketState}</span>
       </span>
       <Button variant="ghost" size="icon" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
         <Settings className="size-4" />
@@ -71,29 +74,33 @@ function Footer() {
 export function PrList() {
   const [tab, setTab] = useState<ListTab>('review')
   const [filter, setFilter] = useState('')
-  const github = useGitHubSession()
-  const signedIn = !!github.data
-  const list = usePrList(tab, signedIn)
+  const connectors = useConnectors()
+  const all = useMemo(() => connectors.data ?? [], [connectors.data])
+  const list = usePrList(tab, all.length > 0)
   const picked = useApp((s) => s.picked)
   const pick = useApp((s) => s.pick)
   const openSettings = useApp((s) => s.openSettings)
+  const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all])
 
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
-    return (list.data ?? []).filter((pr) => {
-      const text = `${pr.repo}#${pr.number} ${pr.title} ${pr.author ?? ''}`.toLowerCase()
+    const items = (list.data ?? []).flatMap((part) => part.items)
+    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    return items.filter((pr) => {
+      const text = `${pr.repo}#${pr.number} ${pr.title} ${pr.author ?? ''} ${byId.get(pr.connector)?.name ?? ''}`.toLowerCase()
       return words.every((w) => text.includes(w))
     })
-  }, [list.data, filter])
+  }, [list.data, filter, byId])
+  const failed = (list.data ?? []).filter((part) => part.error)
 
   let body
-  if (github.isPending) {
+  if (connectors.isPending) {
     body = <Spinner className="m-auto size-8" />
-  } else if (!signedIn) {
+  } else if (all.length === 0) {
     body = (
       <div className="m-auto flex max-w-64 flex-col items-center gap-3 p-6 text-center text-sm text-muted-foreground">
-        {github.error ? messageOf(github.error) : 'Paste a GitHub token to see your pull requests.'}
-        <Button onClick={() => openSettings('accounts')}>Open Settings</Button>
+        Connect GitHub, GitHub Enterprise or GitLab to see your pull requests.
+        <Button onClick={() => openSettings('accounts')}>Add a connector</Button>
       </div>
     )
   } else if (list.isPending) {
@@ -114,10 +121,11 @@ export function PrList() {
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {shown.map((pr) => (
           <Row
-            key={`${pr.repo}#${pr.number}`}
+            key={`${pr.connector}/${pr.repo}#${pr.number}`}
             pr={pr}
-            current={picked?.repo === pr.repo && picked.number === pr.number}
-            onPick={() => pick({ repo: pr.repo, number: pr.number })}
+            connector={all.length > 1 ? byId.get(pr.connector) : undefined}
+            current={picked?.connector === pr.connector && picked.repo === pr.repo && picked.number === pr.number}
+            onPick={() => pick({ connector: pr.connector, repo: pr.repo, number: pr.number })}
           />
         ))}
       </ul>
@@ -146,10 +154,7 @@ export function PrList() {
                 role="tab"
                 aria-selected={tab === t.id}
                 onClick={() => setTab(t.id)}
-                className={cn(
-                  'rounded px-2.5 py-1 text-xs font-medium text-muted-foreground',
-                  tab === t.id && 'bg-background text-foreground shadow-sm',
-                )}
+                className={cn('rounded px-2.5 py-1 text-xs font-medium text-muted-foreground', tab === t.id && 'bg-background text-foreground shadow-sm')}
               >
                 {t.label}
               </button>
@@ -159,8 +164,19 @@ export function PrList() {
           <span className="ml-auto text-xs text-muted-foreground">{list.data ? shown.length : ''}</span>
         </div>
       </div>
+      {failed.length > 0 && (
+        <ul className="flex flex-col gap-1 border-b bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground" aria-label="Connectors that couldn't be read">
+          {failed.map((part) => (
+            <li key={part.connector}>
+              <button type="button" className="text-left hover:text-foreground" onClick={() => openSettings('accounts')}>
+                <span className="font-medium text-foreground">{byId.get(part.connector)?.name ?? 'A connector'}:</span> {part.error?.message}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">{body}</div>
-      <Footer />
+      <Footer connectors={all} />
     </>
   )
 }

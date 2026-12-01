@@ -3,7 +3,9 @@
 mod checkout;
 mod db;
 mod error;
+mod forge;
 mod github;
+mod gitlab;
 mod sprocket;
 
 use tauri::Manager;
@@ -36,16 +38,17 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(github::build_http_client())
-        .manage(github::GitHub::default())
+        .manage(forge::build_http_client())
+        .manage(forge::Cache::default())
         .manage(sprocket::SprocketHttp::new())
         .invoke_handler(tauri::generate_handler![
-            github::github_sign_in,
-            github::github_session,
-            github::github_sign_out,
-            github::pr_list,
-            github::pr_detail,
-            github::pr_files,
+            forge::connectors_list,
+            forge::connector_add,
+            forge::connector_set_token,
+            forge::connector_remove,
+            forge::pr_list,
+            forge::pr_detail,
+            forge::pr_files,
             checkout::repos_list,
             checkout::repo_link,
             checkout::repo_unlink,
@@ -76,6 +79,7 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             let db = db::Db::open(&dir.join("difflet.db")).map_err(|e| e.message)?;
             app.manage(db);
+            forge::forget_legacy_token();
             show_window_when_ready(app);
             Ok(())
         })

@@ -8,7 +8,8 @@ and [docs/adr](docs/adr).
 
 The first slice:
 
-- **The list**: your pull requests to review, your own, and the ones you reviewed that are closed, from GitHub searches.
+- **The list**: your pull requests to review, your own, and the ones you reviewed that are closed, from every
+  connector at once: GitHub, GitHub Enterprise, GitLab and self-hosted GitLab.
 - **The pull request**: its fields and checks, the open review threads, the files and their diff.
 - **Review with Sprocket**: makes a checkout of the pull request and starts a review workflow on it in Sprocket. The
   run's steps, its summary and its findings show in the pane and under the lines they point to. A finding can be
@@ -20,13 +21,25 @@ Not yet: posting comments and submitting a review, drag and drop, *Viewed* marks
 
 ## Setting it up
 
-1. **GitHub**: Settings › Accounts. A fine-grained token for the repositories you review, with *Pull requests: Read
-   and write*, *Contents: Read* and *Metadata: Read*, and *Commit statuses: Read* for checks. It is kept in Windows
-   Credential Manager.
+1. **Connectors**: Settings › Accounts. Add one per account and host: GitHub, GitHub Enterprise (your server, or
+   `*.ghe.com`), GitLab or a self-hosted GitLab. Each needs a token:
+   - GitHub: a fine-grained token with *Pull requests: Read and write*, *Contents: Read*, *Metadata: Read* and
+     *Commit statuses: Read*, or a classic token with `repo`;
+   - GitHub Enterprise: a classic token with `repo` (authorized for SAML single sign-on if your organization uses it);
+   - GitLab: a personal access token with `read_api`.
+
+   Tokens are kept in Windows Credential Manager.
 2. **Sprocket**: Settings › Accounts. Its address (`127.0.0.1:47821` by default). On this computer its token is found
-   on its own. Sprocket needs the questions API (S3) and the *Review a pull request* workflow.
-3. **Repositories**: Settings › Repositories. Link each repository to its clone on this computer. Checkouts go in
-   `<clone>\.claude\worktrees\pr-<number>`.
+   on its own. Sprocket needs the questions API (S3), the *Review a pull request* workflow, and for hosts other than
+   github.com, S4.
+3. **Repositories**: Settings › Repositories. Link each repository to its clone on this computer, with its connector.
+   Checkouts go in `<clone>\.claude\worktrees\pr-<number>`.
+
+To check a connector against the real host from a terminal (the token is read from the environment, never saved):
+
+```powershell
+$env:DIFFLET_KIND="github"; $env:DIFFLET_ADDRESS="github.example.com"; $env:DIFFLET_TOKEN="<token>"; cargo test --manifest-path src-tauri/Cargo.toml -- --ignored live --nocapture
+```
 
 ## Developing
 

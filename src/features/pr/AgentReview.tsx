@@ -5,6 +5,7 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type Finding, type Job, type PrDetail, type Run, type Severity } from '@/lib/api'
 import { showsLine } from '@/lib/diff'
+import { prKey } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { showInDiff, where } from './places'
@@ -152,17 +153,17 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   const { connected, runs, latest, findings, dismissed, diffs, busy } = state
   const explain = useApp((s) => s.explain)
   const queryClient = useQueryClient()
-  const login = useLogin()
+  const login = useLogin(pr.connector)
   const [showDismissed, setShowDismissed] = useState(false)
 
   const dismiss = useMutation({
     mutationFn: ({ id, reason, undo }: { id: number; reason: string | null; undo: boolean }) =>
-      api.dismissFinding(pr.repo, pr.number, String(id), reason, undo),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['dismissed', pr.repo, pr.number] }),
+      api.dismissFinding(state.id, String(id), reason, undo),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['dismissed', ...prKey(state.id)] }),
   })
   const stop = useMutation({
     mutationFn: (run: Run) => api.cancelRun(run.id, login),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs', pr.repo, pr.number] }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs', ...prKey(state.id)] }),
   })
 
   let body
