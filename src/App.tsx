@@ -59,7 +59,7 @@ export default function App() {
             <Resizer panel="sideW" dir={1} label="Resize sidebar" />
           </>
         )}
-        <main className="min-w-0 flex-1 overflow-y-auto">
+        <main className="min-w-0 flex-1 overflow-hidden">
           {picked ? <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} /> : <Empty side={side} />}
         </main>
         {picked && explaining && sprocketReady && (

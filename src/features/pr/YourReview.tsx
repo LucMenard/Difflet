@@ -247,7 +247,7 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   const verdict = submitting && verdicts.includes(submitting) ? submitting : null
 
   return (
-    <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 rounded-lg border px-4 py-3">
+    <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 py-3">
       <h2 id="your-review" className="text-sm font-semibold">
         Your review
       </h2>

@@ -1,4 +1,5 @@
-// How the window is laid out: the sidebar shown or not, the widths you dragged, one file or all of them in Files.
+// How the window is laid out: the sidebar shown or not, the widths you dragged, one file or all of them in Files, the
+// description folded or not.
 // Kept in this window's storage, a convenience: the app lays itself out the same without it.
 import { create } from 'zustand'
 
@@ -10,6 +11,8 @@ interface Layout {
   exW: number
   fileW: number
   diffMode: DiffMode
+  /** Whether a pull request's description is unfolded in the Overview */
+  description: boolean
 }
 
 /** The widths a panel can take, in pixels */
@@ -19,7 +22,7 @@ export const LIMITS = {
   fileW: [180, 480],
 } as const
 
-const DEFAULTS: Layout = { side: true, sideW: 384, exW: 460, fileW: 260, diffMode: 'one' }
+const DEFAULTS: Layout = { side: true, sideW: 384, exW: 460, fileW: 260, diffMode: 'one', description: true }
 const KEY = 'difflet-layout'
 
 function clamp(key: keyof typeof LIMITS, value: unknown): number {
@@ -38,6 +41,7 @@ function load(): Layout {
         exW: clamp('exW', s.exW),
         fileW: clamp('fileW', s.fileW),
         diffMode: s.diffMode === 'all' ? 'all' : 'one',
+        description: typeof s.description === 'boolean' ? s.description : DEFAULTS.description,
       }
     }
   } catch {
@@ -59,18 +63,20 @@ interface LayoutState extends Layout {
   /** `keep: false` while dragging: the width is saved once, when the drag ends */
   setWidth: (key: keyof typeof LIMITS, value: number, keep?: boolean) => void
   setDiffMode: (mode: DiffMode) => void
+  toggleDescription: () => void
 }
 
 export const useLayout = create<LayoutState>((set, get) => {
   const change = (patch: Partial<Layout>) => {
     set(patch)
-    const { side, sideW, exW, fileW, diffMode } = get()
-    save({ side, sideW, exW, fileW, diffMode })
+    const { side, sideW, exW, fileW, diffMode, description } = get()
+    save({ side, sideW, exW, fileW, diffMode, description })
   }
   return {
     ...load(),
     toggleSide: () => change({ side: !get().side }),
     setWidth: (key, value, keep = true) => (keep ? change({ [key]: clamp(key, value) }) : set({ [key]: clamp(key, value) })),
     setDiffMode: (diffMode) => change({ diffMode }),
+    toggleDescription: () => change({ description: !get().description }),
   }
 })
