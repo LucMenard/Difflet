@@ -1,0 +1,414 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+
+    /* The tokens below (defined further down) as colours, so that classes can use them: bg-alert-bg, text-kind-open… */
+    --color-bar: var(--bar);
+    --color-alert: var(--alert);
+    --color-alert-dot: var(--alert-dot);
+    --color-alert-bg: var(--alert-bg);
+    --color-alert-bg-hover: var(--alert-bg-hover);
+    --color-alert-line: var(--alert-line);
+    --color-alert-line-strong: var(--alert-line-strong);
+    --color-notch-muted: var(--notch-muted);
+    --color-notch-dim: var(--notch-dim);
+    --color-chip-active-bg: var(--chip-active-bg);
+    --color-chip-active-fg: var(--chip-active-fg);
+    --color-chip-done-bg: var(--chip-done-bg);
+    --color-chip-done-fg: var(--chip-done-fg);
+    --color-action: var(--action);
+    --color-close: var(--close);
+    --color-close-fg: var(--close-fg);
+    --color-kind-open: var(--kind-open);
+    --color-kind-open-bar: var(--kind-open-bar);
+    --color-kind-active: var(--kind-active);
+    --color-kind-resolved: var(--kind-resolved);
+    --color-kind-closed: var(--kind-closed);
+    --color-overlay: var(--overlay-bg);
+    --color-overlay-fg: var(--overlay-fg);
+    --color-overlay-muted: var(--overlay-muted);
+    --color-overlay-dim: var(--overlay-dim);
+    --color-overlay-dashed: var(--overlay-dashed);
+    --color-overlay-line: var(--overlay-line);
+    --color-overlay-line-soft: var(--overlay-line-soft);
+    --color-overlay-surface: var(--overlay-surface);
+    --color-overlay-hover: var(--overlay-hover);
+    --color-overlay-error: var(--overlay-error);
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+
+    /*
+     * What the app says beyond the shadcn tokens: the values of today's look, in one place, so that a theme can
+     * change them. Where light and dark differ, .dark below says how.
+     */
+
+    /* The title bar: the background of the page, unless a theme gives it a colour of its own */
+    --bar: var(--background);
+
+    /* A timer that runs: text, the recording dot, the tinted background, and the lines around it */
+    --alert: oklch(57.7% 0.245 27.325);
+    --alert-dot: oklch(63.7% 0.237 25.331);
+    --alert-bg: color-mix(in oklab, var(--alert-dot) 10%, transparent);
+    --alert-bg-hover: color-mix(in oklab, var(--alert-dot) 15%, transparent);
+    --alert-line: color-mix(in oklab, var(--alert-dot) 50%, transparent);
+    --alert-line-strong: color-mix(in oklab, var(--alert-dot) 60%, transparent);
+
+    /* The timer notch of the title bar, and the mini window: always a black pill */
+    --notch-bg: #050505;
+    --notch-fg: #fff;
+    --notch-line: rgb(255 255 255 / 0.1);
+    --notch-muted: color-mix(in oklab, var(--notch-fg) 60%, transparent);
+    --notch-dim: color-mix(in oklab, var(--notch-fg) 35%, transparent);
+    --notch-action: color-mix(in oklab, var(--notch-fg) 75%, transparent);
+    --notch-action-hover: color-mix(in oklab, var(--notch-fg) 15%, transparent);
+
+    /* The status pill (by Jira category: to do keeps the muted colours), a link-like action, the close button */
+    --chip-active-bg: color-mix(in oklab, oklch(62.3% 0.214 259.815) 15%, transparent);
+    --chip-active-fg: oklch(48.8% 0.243 264.376);
+    --chip-done-bg: color-mix(in oklab, oklch(72.3% 0.219 149.579) 15%, transparent);
+    --chip-done-fg: oklch(52.7% 0.154 150.069);
+    --action: oklch(54.6% 0.245 262.881);
+    --close: oklch(57.7% 0.245 27.325);
+    --close-fg: #fff;
+
+    /* The four kinds of status: the dot, the glow when pointed at, the tint behind, and the bar of the tree */
+    --kind-open: #b4b4ba;
+    --kind-open-glow: #d4d4d8;
+    --kind-open-tint: #2a2a2f;
+    --kind-open-bar: oklch(87.1% 0.006 286.286);
+    --kind-active: #7db4ff;
+    --kind-active-glow: #7db4ff;
+    --kind-active-tint: #12264a;
+    --kind-resolved: #5ee38d;
+    --kind-resolved-glow: #5ee38d;
+    --kind-resolved-tint: #0f2e1c;
+    --kind-closed: #2f8f5b;
+    --kind-closed-glow: #3fbf7a;
+    --kind-closed-tint: #0c2a1b;
+
+    /* The dark glass over the list (moving tickets, assigning them): dark whatever the theme is */
+    --overlay-bg: rgb(10 10 11 / 0.92);
+    --overlay-fg: #f4f4f5;
+    --overlay-muted: #a0a0a8;
+    --overlay-dim: #6f6f78;
+    --overlay-dashed: #d4d4d8;
+    --overlay-line: #3a3a3f;
+    --overlay-line-soft: #2e2e32;
+    --overlay-surface: #17171a;
+    --overlay-hover: rgb(255 255 255 / 0.1);
+    --overlay-error: oklch(70.4% 0.191 22.216);
+    /* Its three zones: edit, assign, unassign (none of them a status colour, so they never read as one) */
+    --zone-edit: #c4b5fd;
+    --zone-edit-tint: #1d1a36;
+    --zone-edit-line: #4b4570;
+    --zone-assign: #5eead4;
+    --zone-assign-tint: #10252a;
+    --zone-assign-line: #3f5c5a;
+    --zone-unassign: #fdba74;
+    --zone-unassign-tint: #2a1d12;
+    --zone-unassign-line: #5a4a3a;
+    /* Sprocket's band: hand tickets to agents, and act on their runs */
+    --zone-agents: #7dd3fc;
+    --zone-agents-tint: #0e2633;
+    --zone-agents-line: #1f4a5e;
+    --zone-approve: #5ee38d;
+    --zone-approve-tint: #0f2e1c;
+    --zone-retry: #7db4ff;
+    --zone-retry-tint: #12264a;
+    --zone-stop: #fca5a5;
+    --zone-stop-tint: #2e1414;
+}
+
+.dark {
+    --background: oklch(0.215 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.255 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.255 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.315 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.315 0 0);
+    --muted-foreground: oklch(0.74 0 0);
+    --accent: oklch(0.315 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 12%);
+    --input: oklch(1 0 0 / 18%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.315 0 0);
+    --sidebar: oklch(0.255 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.315 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 12%);
+    --sidebar-ring: oklch(0.556 0 0);
+
+    --alert: oklch(70.4% 0.191 22.216);
+    --chip-active-fg: oklch(80.9% 0.105 251.813);
+    --chip-done-fg: oklch(87.1% 0.15 154.449);
+    --action: oklch(80.9% 0.105 251.813);
+    --kind-open-bar: #3a3a3f;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+  /* Tailwind resets buttons to the arrow cursor; clickable things should show the hand */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='tab'],
+  [role='option'],
+  summary,
+  select,
+  label[for] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+}
+/* The spinner: the logo's three strokes, the light passing from one to the next */
+:root {
+  --spinner-1: #d8c0ae;
+  --spinner-2: #e8955c;
+  --spinner-3: #e0561a;
+}
+:root.dark {
+  --spinner-1: #7a5e48;
+  --spinner-2: #d08850;
+  --spinner-3: #ffb27a;
+}
+.spinner {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.spinner path {
+  fill: none;
+  stroke-width: 92;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: spinner-relay 1.2s ease-in-out infinite;
+}
+.spinner path:nth-child(1) {
+  stroke: var(--spinner-1);
+}
+.spinner path:nth-child(2) {
+  stroke: var(--spinner-2);
+  animation-delay: 0.15s;
+}
+.spinner path:nth-child(3) {
+  stroke: var(--spinner-3);
+  animation-delay: 0.3s;
+}
+/* The same strokes, not moving (the title bar) */
+.spinner-mark path {
+  fill: none;
+  stroke-width: 92;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.spinner-mark path:nth-child(1) {
+  stroke: var(--spinner-1);
+}
+.spinner-mark path:nth-child(2) {
+  stroke: var(--spinner-2);
+}
+.spinner-mark path:nth-child(3) {
+  stroke: var(--spinner-3);
+}
+@keyframes spinner-relay {
+  0%,
+  60%,
+  100% {
+    opacity: 0.22;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner path {
+    animation: none;
+  }
+}
+
+/* Native controls and scrollbars follow the active theme */
+:root {
+  color-scheme: light;
+}
+:root.dark {
+  color-scheme: dark;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--muted-foreground) 45%, transparent) transparent;
+}
+
+/* Severity of a finding, and the state of an agent's step */
+:root {
+  --sev-high: oklch(57.7% 0.245 27.325);
+  --sev-medium: oklch(66.6% 0.179 58.318);
+  --sev-low: oklch(55.4% 0.046 257.417);
+  --ok: oklch(52.7% 0.154 150.069);
+  --add-bg: color-mix(in oklab, oklch(72.3% 0.219 149.579) 14%, transparent);
+  --del-bg: color-mix(in oklab, oklch(63.7% 0.237 25.331) 14%, transparent);
+  --add-fg: oklch(52.7% 0.154 150.069);
+  --del-fg: oklch(57.7% 0.245 27.325);
+  --brand: #d08850;
+}
+:root.dark {
+  --sev-high: oklch(70.4% 0.191 22.216);
+  --sev-medium: oklch(82.8% 0.189 84.429);
+  --sev-low: oklch(70.7% 0.022 261.325);
+  --ok: oklch(87.1% 0.15 154.449);
+  --add-fg: oklch(87.1% 0.15 154.449);
+  --del-fg: oklch(70.4% 0.191 22.216);
+}
+
+/* An agent's answer, rendered from Markdown and sanitized */
+.answer {
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.answer > * + * {
+  margin-top: 0.6em;
+}
+.answer h1,
+.answer h2,
+.answer h3,
+.answer h4 {
+  font-weight: 600;
+  font-size: 0.95em;
+}
+.answer ul {
+  list-style: disc;
+  padding-left: 1.25em;
+}
+.answer ol {
+  list-style: decimal;
+  padding-left: 1.25em;
+}
+.answer code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.9em;
+  background: var(--muted);
+  border-radius: 4px;
+  padding: 0.05em 0.3em;
+}
+.answer pre {
+  background: var(--muted);
+  border-radius: 6px;
+  padding: 0.6em 0.75em;
+  overflow-x: auto;
+}
+.answer pre code {
+  background: none;
+  padding: 0;
+}
+.answer a {
+  color: var(--action);
+  text-decoration: underline;
+}
+.answer table {
+  border-collapse: collapse;
+}
+.answer th,
+.answer td {
+  border: 1px solid var(--border);
+  padding: 0.2em 0.5em;
+}

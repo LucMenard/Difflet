@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PR Reviewer</title>
+    <!-- The loader shown while the app's code starts: no script and no bundled CSS needed, so it
+         paints as soon as the page does. It follows the system theme (the saved choice isn't known
+         yet), and React replaces it with the app's own spinner, which sits in the same place and has the same size. -->
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        /* the height of the title bar, so the loader doesn't move when the app takes over */
+        padding-top: 2.25rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #fff;
+        --boot-1: #d8c0ae;
+        --boot-2: #e8955c;
+        --boot-3: #e0561a;
+      }
+      @media (prefers-color-scheme: dark) {
+        #boot {
+          background: #191919;
+          --boot-1: #7a5e48;
+          --boot-2: #d08850;
+          --boot-3: #ffb27a;
+        }
+      }
+      #boot svg {
+        width: 2.5rem;
+        height: 2.5rem;
+        overflow: visible;
+      }
+      #boot path {
+        fill: none;
+        stroke-width: 92;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        animation: boot-relay 1.2s ease-in-out infinite;
+      }
+      #boot path:nth-child(1) {
+        stroke: var(--boot-1);
+      }
+      #boot path:nth-child(2) {
+        stroke: var(--boot-2);
+        animation-delay: 0.15s;
+      }
+      #boot path:nth-child(3) {
+        stroke: var(--boot-3);
+        animation-delay: 0.3s;
+      }
+      @keyframes boot-relay {
+        0%,
+        60%,
+        100% {
+          opacity: 0.22;
+        }
+        25% {
+          opacity: 1;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot path {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div id="boot">
+        <svg role="img" aria-label="Loading" viewBox="250 220 524 600">
+          <path d="M300 270 L512 520" />
+          <path d="M724 270 L512 520" />
+          <path d="M512 520 L512 770" />
+        </svg>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
