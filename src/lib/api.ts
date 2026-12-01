@@ -77,6 +77,8 @@ export interface Thread {
   id: string
   path: string
   line: number | null
+  /** Which version `line` counts in: the base's for a thread on a removed line */
+  side: Side
   startLine: number | null
   resolved: boolean
   outdated: boolean
@@ -131,7 +133,15 @@ export interface Draft {
   oldLine: number | null
   /** The file's base path, when it was renamed */
   oldPath: string | null
+  /** Which version `line` counts in: the pull request's, or the base's for a removed line */
+  side: Side
+  /** The first line of a range that ends at `line`, and its side */
+  startLine: number | null
+  startSide: Side | null
 }
+
+/** A side of the diff: the pull request's version, or the base's (removed lines) */
+export type Side = 'new' | 'old'
 
 /** What went: on GitLab a send can stop halfway, and what went is not sent again */
 export interface Sent {
@@ -142,7 +152,8 @@ export interface Sent {
   failed: string | null
 }
 
-export type NewDraft = Pick<Draft, 'path' | 'line' | 'body' | 'finding'> & Partial<Pick<Draft, 'oldLine' | 'oldPath'>>
+export type NewDraft = Pick<Draft, 'path' | 'line' | 'body' | 'finding'> &
+  Partial<Pick<Draft, 'oldLine' | 'oldPath' | 'side' | 'startLine' | 'startSide'>>
 
 export type Verdict = 'comment' | 'requestChanges' | 'approve'
 
@@ -277,7 +288,7 @@ export const api = {
   draftAdd: (id: PrId, draft: NewDraft) => call<Draft>('draft_add', { ...id, draft }),
   draftUpdate: (id: PrId, draftId: number, body: string) => call<void>('draft_update', { ...id, id: draftId, body }),
   draftRemove: (id: PrId, draftId: number) => call<void>('draft_remove', { ...id, id: draftId }),
-  reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[] }) =>
+  reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[]; only: number[] }) =>
     call<Sent>('review_submit', { ...id, review }),
   threadReply: (id: PrId, thread: string, body: string) => call<void>('thread_reply', { ...id, thread, body }),
 
@@ -286,6 +297,10 @@ export const api = {
   repoUnlink: (connector: string, repo: string) => call<void>('repo_unlink', { connector, repo }),
 
   itemQuestions: (id: PrId) => call<Record<string, string>>('item_questions', { ...id }),
+  itemQuestionForget: (id: PrId, item: string) => call<void>('item_question_forget', { ...id, item }),
+  /** The files you marked as viewed, with the mark of the diff you viewed (kept in Difflet only) */
+  viewedFiles: (id: PrId) => call<Record<string, string>>('viewed_files', { ...id }),
+  setViewed: (id: PrId, path: string, mark: string | null) => call<void>('set_viewed', { ...id, path, mark }),
   dismissedFindings: (id: PrId) => call<Record<string, string | null>>('dismissed_findings', { ...id }),
   dismissFinding: (id: PrId, finding: string, reason: string | null, undo: boolean) =>
     call<void>('dismiss_finding', { ...id, finding, reason, undo }),

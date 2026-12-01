@@ -31,6 +31,10 @@ export function useSprocketReady(): boolean {
   return sprocketSeenAt > 0 && session.dataUpdatedAt - sprocketSeenAt < SPROCKET_GRACE
 }
 
+export function useViewed(id: PrId) {
+  return useQuery({ queryKey: ['viewed', ...prKey(id)], queryFn: () => api.viewedFiles(id) })
+}
+
 export function useDrafts(id: PrId) {
   return useQuery({ queryKey: ['drafts', id.connector, id.repo, id.number], queryFn: () => api.drafts(id) })
 }

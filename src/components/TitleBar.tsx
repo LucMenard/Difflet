@@ -1,8 +1,9 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Copy, Minus, Square, X } from 'lucide-react'
+import { Copy, Minus, PanelLeft, PanelLeftClose, Square, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Mark } from '@/components/Spinner'
 import { inTauri } from '@/lib/api'
+import { useLayout } from '@/lib/layout'
 import { cn } from '@/lib/utils'
 
 function ControlButton({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: ReactNode }) {
@@ -24,11 +25,14 @@ function ControlButton({ label, onClick, danger, children }: { label: string; on
 
 /**
  * The window has no native title bar (see `decorations` in tauri.conf.json): this is it. It drags the window and
- * maximises it on a double click; its right end has the usual three buttons.
+ * maximises it on a double click; it shows or hides the sidebar, and its right end has the usual three buttons (in the
+ * app: a browser has its own).
  */
 export function TitleBar() {
   const [title, setTitle] = useState('Difflet')
   const [maximized, setMaximized] = useState(false)
+  const side = useLayout((s) => s.side)
+  const toggleSide = useLayout((s) => s.toggleSide)
 
   useEffect(() => {
     if (!inTauri) return
@@ -41,8 +45,8 @@ export function TitleBar() {
     return () => void unlisten.then((off) => off())
   }, [])
 
-  if (!inTauri) return null
-  const win = getCurrentWindow()
+  const win = inTauri ? getCurrentWindow() : null
+  const sideLabel = side ? 'Hide sidebar' : 'Show sidebar'
 
   return (
     <div data-tauri-drag-region className="relative flex h-9 shrink-0 select-none items-center border-b bg-bar text-foreground">
@@ -54,17 +58,29 @@ export function TitleBar() {
           {title}
         </span>
       </div>
-      <div className="relative ml-auto flex h-full">
-        <ControlButton label="Minimize" onClick={() => void win.minimize()}>
-          <Minus className="size-4" />
-        </ControlButton>
-        <ControlButton label={maximized ? 'Restore' : 'Maximize'} onClick={() => void win.toggleMaximize()}>
-          {maximized ? <Copy className="size-3 -scale-x-100" /> : <Square className="size-3" />}
-        </ControlButton>
-        <ControlButton label="Close" danger onClick={() => void win.close()}>
-          <X className="size-4" />
-        </ControlButton>
-      </div>
+      <button
+        type="button"
+        aria-pressed={side}
+        aria-label={sideLabel}
+        title={`${sideLabel} (Ctrl B)`}
+        onClick={toggleSide}
+        className="ml-2 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        {side ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
+      </button>
+      {win && (
+        <div className="relative ml-auto flex h-full">
+          <ControlButton label="Minimize" onClick={() => void win.minimize()}>
+            <Minus className="size-4" />
+          </ControlButton>
+          <ControlButton label={maximized ? 'Restore' : 'Maximize'} onClick={() => void win.toggleMaximize()}>
+            {maximized ? <Copy className="size-3 -scale-x-100" /> : <Square className="size-3" />}
+          </ControlButton>
+          <ControlButton label="Close" danger onClick={() => void win.close()}>
+            <X className="size-4" />
+          </ControlButton>
+        </div>
+      )}
     </div>
   )
 }

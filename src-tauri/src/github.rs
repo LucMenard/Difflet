@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo};
+use crate::db::Side;
 use crate::review::{LineComment, Verdict};
 
 /// Pages of 100 files read at most (GitHub lists 3000 files at most)
@@ -89,7 +90,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviewThreads(first: 100) {
         nodes {
-          id isResolved isOutdated path line startLine
+          id isResolved isOutdated path line startLine diffSide
           comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
@@ -108,7 +109,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       headRefName headRefOid baseRefName isCrossRepository
       reviewThreads(first: 100) {
         nodes {
-          id isResolved isOutdated path line
+          id isResolved isOutdated path line diffSide
           comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
@@ -147,6 +148,8 @@ fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>)
             id: text(&t["id"]),
             path: text(&t["path"]),
             line: t["line"].as_u64(),
+            // A thread on a removed line counts in the base version
+            side: if t["diffSide"] == "LEFT" { Side::Old } else { Side::New },
             start_line: t["startLine"].as_u64(),
             resolved: t["isResolved"].as_bool().unwrap_or(false),
             outdated: t["isOutdated"].as_bool().unwrap_or(false),
@@ -216,6 +219,18 @@ pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> 
     detail_from(&api.connector.id, repo, &data, errors)
 }
 
+/// A comment of a review as GitHub takes it: on a line of the pull request's version (RIGHT) or of the base's (LEFT, a
+/// removed line), or on a range that ends there
+fn review_comment(c: &LineComment<'_>) -> Value {
+    let side = |s: Side| if s == Side::Old { "LEFT" } else { "RIGHT" };
+    let mut v = json!({ "path": c.path, "line": c.line, "side": side(c.side), "body": c.body });
+    if let Some((start, start_side)) = c.start {
+        v["start_line"] = json!(start);
+        v["start_side"] = json!(side(start_side));
+    }
+    v
+}
+
 /// Sends a review in one call: its text, its comments on lines of the pull request's version, and the verdict.
 pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verdict: Verdict, text: &str, comments: &[&LineComment<'_>]) -> Result<Option<String>> {
     let event = match verdict {
@@ -223,7 +238,7 @@ pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verd
         Verdict::RequestChanges => "REQUEST_CHANGES",
         Verdict::Approve => "APPROVE",
     };
-    let comments: Vec<Value> = comments.iter().map(|c| json!({ "path": c.path, "line": c.line, "side": "RIGHT", "body": c.body })).collect();
+    let comments: Vec<Value> = comments.iter().map(|c| review_comment(c)).collect();
     let mut body = json!({ "commit_id": head_sha, "event": event, "comments": comments });
     if !text.is_empty() {
         body["body"] = json!(text);
@@ -309,7 +324,7 @@ mod tests {
             "latestReviews": { "nodes": [ { "author": { "login": "luc" }, "state": "COMMENTED" }, { "author": { "login": "bo" }, "state": "APPROVED" } ] },
             "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] },
             "reviewThreads": { "nodes": [ {
-                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "startLine": null,
+                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "startLine": null, "diffSide": "LEFT",
                 "comments": { "nodes": [ { "id": "C1", "author": { "login": "bo" }, "body": "Pin it?",
                     "createdAt": "t", "url": "https://github.com/acme/shop/pull/412#discussion_r77", "diffHunk": "@@ -10,3 +10,3 @@" } ] }
             } ] }
@@ -323,7 +338,7 @@ mod tests {
             Reviewer { name: "luc".into(), state: "REQUESTED".into() },
             Reviewer { name: "platform".into(), state: "REQUESTED".into() },
         ]);
-        assert_eq!(pr.threads[0].line, Some(12));
+        assert_eq!((pr.threads[0].line, pr.threads[0].side), (Some(12), Side::Old));
         assert_eq!(pr.threads[0].diff_hunk.as_deref(), Some("@@ -10,3 +10,3 @@"));
     }
 
@@ -337,6 +352,15 @@ mod tests {
         let missing = json!({ "repository": { "pullRequest": null } });
         let e = detail_from("c1", "acme/shop", &missing, vec!["Could not resolve to a PullRequest".into()]).unwrap_err();
         assert!(e.message.contains("Could not resolve"));
+    }
+
+    #[test]
+    fn places_review_comments_on_sides_and_ranges() {
+        let one = LineComment { path: "a.rs", line: 4, body: "x", old_line: None, old_path: None, side: Side::Old, start: None };
+        assert_eq!(review_comment(&one), json!({ "path": "a.rs", "line": 4, "side": "LEFT", "body": "x" }));
+        let range = LineComment { side: Side::New, line: 9, start: Some((7, Side::Old)), ..one };
+        let v = review_comment(&range);
+        assert_eq!((v["start_line"].as_u64(), v["start_side"].as_str(), v["side"].as_str()), (Some(7), Some("LEFT"), Some("RIGHT")));
     }
 
     #[test]

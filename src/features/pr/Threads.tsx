@@ -61,7 +61,7 @@ function ThreadCard({ id, thread, open }: { id: PrId; thread: Thread; open: bool
   return (
     <li className="flex flex-col gap-2 border-b px-4 py-3 last:border-b-0">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <button type="button" className="truncate font-mono underline-offset-2 hover:underline" onClick={() => showInDiff(thread.path, thread.line)}>
+        <button type="button" className="truncate font-mono underline-offset-2 hover:underline" onClick={() => showInDiff(thread.path, thread.line, thread.side)}>
           {thread.path}
           {thread.line ? `:${thread.line}` : ''}
         </button>

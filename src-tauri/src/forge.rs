@@ -446,6 +446,8 @@ pub struct Thread {
     pub path: String,
     /// None when the line is no longer in the diff
     pub line: Option<u64>,
+    /// Which version `line` counts in: the base's for a thread on a removed line
+    pub side: crate::db::Side,
     pub start_line: Option<u64>,
     pub resolved: bool,
     pub outdated: bool,

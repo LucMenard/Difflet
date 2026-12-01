@@ -4,10 +4,12 @@ import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type Finding, type Job, type PrDetail, type Run, type Severity } from '@/lib/api'
-import { oldLineOf, showsLine } from '@/lib/diff'
+import { showsLine } from '@/lib/diff'
+import { draftFromFinding } from '@/lib/drafting'
 import { prKey, useDrafts } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { useAddDraft } from './drafts'
 import { showInDiff, where } from './places'
 import { useLogin, type usePr } from './usePr'
 
@@ -185,25 +187,13 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   })
   const drafts = useDrafts(state.id)
   const draftedFindings = new Set((drafts.data ?? []).map((d) => d.finding).filter((f): f is string => !!f))
-  const post = useMutation({
-    mutationFn: ({ finding, withSuggestion }: { finding: Finding; withSuggestion: boolean }) => {
-      // A fence longer than any run of backticks in the suggestion, so it can't close the block early
-      const fence = '`'.repeat(Math.max(3, ...[...(finding.suggestion ?? '').matchAll(/`+/g)].map((m) => m[0].length + 1)))
-      const suggestion = withSuggestion && finding.suggestion ? `\n\nSuggested change:\n\n${fence}\n${finding.suggestion}\n${fence}` : ''
-      const onLine = finding.file && finding.line
-      const line = finding.endLine ?? finding.line
-      const rows = finding.file ? diffs.get(finding.file) : undefined
-      return api.draftAdd(state.id, {
-        path: onLine ? finding.file : null,
-        line: onLine ? line : null,
-        oldLine: onLine && rows && line ? oldLineOf(rows, line) : null,
-        oldPath: (finding.file && state.files.data?.find((x) => x.path === finding.file)?.previousPath) ?? null,
-        body: `**${finding.title}**\n\n${finding.body}${suggestion}`,
-        finding: String(finding.id),
-      })
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['drafts', ...prKey(state.id)] }),
-  })
+  const addDraft = useAddDraft(state.id)
+  const post = {
+    mutate: ({ finding, withSuggestion }: { finding: Finding; withSuggestion: boolean }) =>
+      addDraft.mutate(draftFromFinding(finding, finding.file ? diffs.get(finding.file) : undefined, state.files.data, withSuggestion)),
+    isPending: addDraft.isPending,
+    finding: addDraft.variables?.finding,
+  }
   const stop = useMutation({
     mutationFn: (run: Run) => api.cancelRun(run.id, login),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs', ...prKey(state.id)] }),
@@ -264,7 +254,7 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
                   dismissedReason={String(f.id) in gone ? gone[String(f.id)] : undefined}
                   onExplain={() => explain({ kind: 'finding', finding: f })}
                   onPost={(withSuggestion) => post.mutate({ finding: f, withSuggestion })}
-                  drafted={draftedFindings.has(String(f.id)) || (post.isPending && post.variables?.finding.id === f.id)}
+                  drafted={draftedFindings.has(String(f.id)) || (post.isPending && post.finding === String(f.id))}
                   onDismiss={(reason) => dismiss.mutate({ id: f.id, reason, undo: false })}
                   onRestore={() => dismiss.mutate({ id: f.id, reason: null, undo: true })}
                   onShow={f.file && rows ? () => showInDiff(f.file!, f.line) : null}

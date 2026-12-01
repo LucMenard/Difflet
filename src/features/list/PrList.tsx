@@ -74,7 +74,7 @@ function Footer({ connectors }: { connectors: Connector[] }) {
 
 export function PrList() {
   const [tab, setTab] = useState<ListTab>('review')
-  const [filter, setFilter] = useState('')
+  const setPalette = useApp((s) => s.setPalette)
   const connectors = useConnectors()
   const all = useMemo(() => connectors.data ?? [], [connectors.data])
   const list = usePrList(tab, all.length > 0)
@@ -84,14 +84,9 @@ export function PrList() {
   const byId = useMemo(() => new Map(all.map((c) => [c.id, c])), [all])
 
   const shown = useMemo(() => {
-    const words = filter.trim().toLowerCase().split(/\s+/).filter(Boolean)
     const items = (list.data ?? []).flatMap((part) => part.items)
-    items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    return items.filter((pr) => {
-      const text = `${pr.repo}#${pr.number} ${pr.title} ${pr.author ?? ''} ${byId.get(pr.connector)?.name ?? ''}`.toLowerCase()
-      return words.every((w) => text.includes(w))
-    })
-  }, [list.data, filter, byId])
+    return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }, [list.data])
   const failed = (list.data ?? []).filter((part) => part.error)
 
   let body
@@ -116,7 +111,7 @@ export function PrList() {
       </div>
     )
   } else if (shown.length === 0) {
-    body = <p className="m-auto p-6 text-sm text-muted-foreground">{filter ? 'Nothing matches.' : 'Nothing here.'}</p>
+    body = <p className="m-auto p-6 text-sm text-muted-foreground">Nothing here.</p>
   } else {
     body = (
       <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -136,16 +131,15 @@ export function PrList() {
   return (
     <>
       <div className="flex flex-col gap-2 border-b p-3">
-        <label className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-sm text-muted-foreground focus-within:border-ring">
+        <button
+          type="button"
+          onClick={() => setPalette(true)}
+          className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-left text-sm text-muted-foreground hover:bg-accent/60"
+        >
           <Search className="size-4 shrink-0" aria-hidden />
-          <input
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter pull requests…"
-            aria-label="Filter pull requests"
-            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
-          />
-        </label>
+          <span className="min-w-0 flex-1 truncate">Search pull requests…</span>
+          <kbd className="rounded border px-1.5 py-0.5 text-[0.7rem]">Ctrl K</kbd>
+        </button>
         <div className="flex items-center gap-2">
           <div role="tablist" aria-label="Lists" className="flex rounded-md bg-muted p-0.5">
             {TABS.map((t) => (
