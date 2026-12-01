@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { excerpt, parsePatch, showsLine } from './diff.ts'
+import { excerpt, oldLineOf, parsePatch, showsLine } from './diff.ts'
 
 const PATCH = [
   '@@ -10,4 +10,5 @@ image:',
@@ -34,6 +34,9 @@ test('says which lines the diff shows and quotes around them', () => {
   assert.equal(showsLine(rows, 30), false)
   assert.equal(excerpt(rows, 11, 1), '-  tag: 1.4.2\n+  tag: 1.5.0\n+  pullPolicy: IfNotPresent')
   assert.equal(excerpt(rows, 99), null)
+  // An unchanged line has a base number; an added one has none
+  assert.equal(oldLineOf(rows, 13), 12)
+  assert.equal(oldLineOf(rows, 11), null)
 })
 
 test('an empty patch has no rows', () => {

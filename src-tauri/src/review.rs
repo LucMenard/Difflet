@@ -1,0 +1,395 @@
+//! Your review: the comments you draft on a pull request, kept here until you send them all at once with Comment,
+//! Request changes or Approve, and replies to review threads. These are the only writes Difflet makes to a host, and
+//! only when you click.
+//!
+//! On GitHub (and Enterprise) a review is one call that holds every comment: all go, or none. GitLab has no such call:
+//! each draft becomes a discussion on its line, then the approval if you approve, then the review's text as a note. A
+//! draft is removed here as soon as it is posted, and what was sent is said even when a later step fails, so sending
+//! again never repeats it.
+
+use std::collections::HashSet;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+use crate::db::{Db, Draft, pr_key};
+use crate::error::{AppError, Result};
+use crate::forge::{Api, Cache, Connector, Kind, connector_for, token_of};
+
+/// GitHub's limit on a comment's text
+const MAX_BODY: usize = 65_000;
+
+/// The pull requests whose review is being sent: a second send waits for the first to end
+#[derive(Default)]
+pub struct Sending(Mutex<HashSet<String>>);
+
+struct SendingGuard<'a> {
+    sending: &'a Sending,
+    key: String,
+}
+
+impl Sending {
+    fn start(&self, key: &str) -> Result<SendingGuard<'_>> {
+        let mut set = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !set.insert(key.to_string()) {
+            return Err(AppError::new("busy", "This review is being sent already"));
+        }
+        Ok(SendingGuard { sending: self, key: key.to_string() })
+    }
+}
+
+impl Drop for SendingGuard<'_> {
+    fn drop(&mut self) {
+        self.sending.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.key);
+    }
+}
+
+fn check_body(body: &str, what: &str) -> Result<String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(AppError::invalid(format!("The {what} is empty")));
+    }
+    if body.chars().count() > MAX_BODY {
+        return Err(AppError::invalid(format!("The {what} is longer than {MAX_BODY} characters")));
+    }
+    Ok(body.to_string())
+}
+
+fn check_path(path: &str) -> Result<()> {
+    if path.is_empty() || path.len() > 1000 || path.chars().any(char::is_control) || path.starts_with('/') || path.split('/').any(|p| p == "..") {
+        return Err(AppError::invalid("Invalid file path"));
+    }
+    Ok(())
+}
+
+pub fn check_sha(sha: &str) -> Result<()> {
+    if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(AppError::invalid("Invalid head commit")) }
+}
+
+/// A draft comment where the host takes it: a file's line, in the pull request's version
+pub struct LineComment<'a> {
+    pub path: &'a str,
+    pub line: u64,
+    pub body: &'a str,
+    /// The line in the base version, for an unchanged line (GitLab places those by both numbers)
+    pub old_line: Option<u64>,
+    /// The file's base path, when it was renamed
+    pub old_path: Option<&'a str>,
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Verdict {
+    Comment,
+    RequestChanges,
+    Approve,
+}
+
+#[derive(Serialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Sent {
+    /// How many comments went on lines
+    pub comments: usize,
+    /// Whether the review's text went (so it is not sent again)
+    pub text_sent: bool,
+    /// Whether the verdict went (on GitLab, the approval)
+    pub verdict_sent: bool,
+    /// The review's link, when the host gives one
+    pub url: Option<String>,
+    /// What failed after a part was sent; the rest is still to send
+    pub failed: Option<String>,
+}
+
+#[tauri::command]
+pub fn drafts_list(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<Vec<Draft>> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    db.drafts(&pr_key(&connector, &repo, number))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewDraft {
+    path: Option<String>,
+    line: Option<u64>,
+    body: String,
+    finding: Option<String>,
+    #[serde(default)]
+    old_line: Option<u64>,
+    #[serde(default)]
+    old_path: Option<String>,
+}
+
+#[tauri::command]
+pub fn draft_add(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, draft: NewDraft) -> Result<Draft> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    let body = check_body(&draft.body, "comment")?;
+    match (&draft.path, draft.line) {
+        (Some(path), Some(line)) if line > 0 => check_path(path)?,
+        (None, None) => {}
+        _ => return Err(AppError::invalid("A comment is on a file's line, or on none")),
+    }
+    if let Some(old) = &draft.old_path {
+        check_path(old)?;
+    }
+    let key = pr_key(&connector, &repo, number);
+    if let Some(f) = &draft.finding {
+        crate::db::check_item(f)?;
+        // Posted twice (a double click): the one draft
+        if let Some(existing) = db.draft_of_finding(&key, f)? {
+            return Ok(existing);
+        }
+    }
+    let mut made = Draft {
+        id: 0,
+        path: draft.path,
+        line: draft.line,
+        body,
+        finding: draft.finding,
+        old_line: draft.old_line.filter(|l| *l > 0),
+        old_path: draft.old_path,
+    };
+    made.id = db.add_draft(&key, &made)?;
+    Ok(made)
+}
+
+#[tauri::command]
+pub fn draft_update(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, id: i64, body: String) -> Result<()> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    let body = check_body(&body, "comment")?;
+    if !db.set_draft(&pr_key(&connector, &repo, number), id, &body)? {
+        return Err(AppError::new("notFound", "This draft was sent or removed"));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn draft_remove(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, id: i64) -> Result<()> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    db.remove_draft(&pr_key(&connector, &repo, number), id)
+}
+
+/// The review's text: what you wrote, then the drafts that can't go on a line (none, or a line no longer in the diff)
+fn review_text(body: &str, loose: &[&Draft]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !body.trim().is_empty() {
+        parts.push(body.trim().to_string());
+    }
+    for d in loose {
+        parts.push(match (&d.path, d.line) {
+            (Some(path), Some(line)) => format!("**{path}:{line}**\n\n{}", d.body),
+            _ => d.body.clone(),
+        });
+    }
+    parts.join("\n\n---\n\n")
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Submit {
+    head_sha: String,
+    verdict: Verdict,
+    body: String,
+    /// The drafts whose line the diff doesn't show any more: they go in the review's text
+    #[serde(default)]
+    outside: Vec<i64>,
+}
+
+/// Sends your review: its text, every draft, and the verdict.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command takes its arguments one by one
+pub async fn review_submit(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    sending: tauri::State<'_, Sending>,
+    connector: String,
+    repo: String,
+    number: u64,
+    review: Submit,
+) -> Result<Sent> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    check_sha(&review.head_sha)?;
+    let key = pr_key(&connector, &repo, number);
+    let _one_at_a_time = sending.start(&key)?;
+    let drafts = db.drafts(&key)?;
+    let (on_lines, loose): (Vec<&Draft>, Vec<&Draft>) =
+        drafts.iter().partition(|d| d.path.is_some() && d.line.is_some() && !review.outside.contains(&d.id));
+    let text = review_text(&review.body, &loose);
+    if review.verdict != Verdict::Approve && text.is_empty() && on_lines.is_empty() {
+        return Err(AppError::invalid("Write something, or draft a comment, before sending"));
+    }
+    if review.verdict == Verdict::RequestChanges && text.is_empty() {
+        return Err(AppError::invalid("Say what should change in the review's text"));
+    }
+    if text.chars().count() > MAX_BODY {
+        return Err(AppError::invalid(format!("The review's text is longer than {MAX_BODY} characters")));
+    }
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    let comments: Vec<(i64, LineComment)> = on_lines
+        .iter()
+        .map(|d| {
+            (
+                d.id,
+                LineComment {
+                    path: d.path.as_deref().unwrap_or_default(),
+                    line: d.line.unwrap_or_default(),
+                    body: &d.body,
+                    old_line: d.old_line,
+                    old_path: d.old_path.as_deref(),
+                },
+            )
+        })
+        .collect();
+    match connector.kind {
+        Kind::Github => {
+            let lines: Vec<&LineComment> = comments.iter().map(|(_, c)| c).collect();
+            let url = crate::github::submit(&api, &repo, number, &review.head_sha, review.verdict, &text, &lines).await.map_err(|mut e| {
+                if e.kind == "network" {
+                    // The review may have reached GitHub before the answer was lost: sending again could make two
+                    e.message = format!("{} The review may have been sent anyway: look at the pull request before sending again.", e.message);
+                }
+                e
+            })?;
+            // Sent: the drafts go, and a failure to remove them must not make it look unsent
+            let ids: Vec<i64> = drafts.iter().map(|d| d.id).collect();
+            if let Err(e) = db.remove_drafts(&key, &ids) {
+                log::warn!("The review was sent, but its drafts stayed: {}", e.message);
+            }
+            Ok(Sent { comments: lines.len(), text_sent: true, verdict_sent: true, url, failed: None })
+        }
+        Kind::Gitlab => submit_gitlab(&api, &db, &key, &repo, number, &review, &text, &comments, &loose).await,
+    }
+}
+
+/// GitLab, one call at a time: each draft removed once posted, then the approval, then the text. A failure after the
+/// first post is reported with what went, not as an error, so the interface doesn't send it again.
+#[allow(clippy::too_many_arguments)]
+async fn submit_gitlab(
+    api: &Api<'_>,
+    db: &Db,
+    key: &str,
+    repo: &str,
+    number: u64,
+    review: &Submit,
+    text: &str,
+    comments: &[(i64, LineComment<'_>)],
+    loose: &[&Draft],
+) -> Result<Sent> {
+    if review.verdict == Verdict::RequestChanges {
+        return Err(AppError::invalid("GitLab has no Request changes here: send it as Comment"));
+    }
+    let refs = crate::gitlab::diff_refs(api, repo, number).await?;
+    if !refs.head.eq_ignore_ascii_case(&review.head_sha) {
+        return Err(AppError::new("moved", "The merge request has new commits: refresh it, then send again"));
+    }
+    let mut sent = Sent::default();
+    let stop = |mut sent: Sent, what: &str, e: AppError| -> Result<Sent> {
+        if sent.comments == 0 && !sent.verdict_sent && !sent.text_sent {
+            return Err(e);
+        }
+        sent.failed = Some(format!("{what}: {}", e.message));
+        Ok(sent)
+    };
+    for (id, comment) in comments {
+        if let Err(e) = crate::gitlab::comment_on_line(api, repo, number, &refs, comment).await {
+            let what = format!("The comment on {}:{} wasn't posted (it and the next ones are still drafts)", comment.path, comment.line);
+            return stop(sent, &what, e);
+        }
+        if let Err(e) = db.remove_draft(key, *id) {
+            log::warn!("A comment was posted, but its draft stayed: {}", e.message);
+        }
+        sent.comments += 1;
+    }
+    if review.verdict == Verdict::Approve {
+        if let Err(e) = crate::gitlab::approve(api, repo, number, &review.head_sha).await {
+            return stop(sent, "The approval wasn't given (nor the review's text sent)", e);
+        }
+        sent.verdict_sent = true;
+    }
+    if !text.is_empty() {
+        if let Err(e) = crate::gitlab::note(api, repo, number, text).await {
+            return stop(sent, "The review's text wasn't posted", e);
+        }
+        let ids: Vec<i64> = loose.iter().map(|d| d.id).collect();
+        if let Err(e) = db.remove_drafts(key, &ids) {
+            log::warn!("The review's text was posted, but its drafts stayed: {}", e.message);
+        }
+    }
+    sent.text_sent = true;
+    sent.verdict_sent = true;
+    Ok(sent)
+}
+
+/// A thread's id as each host gives it: GitHub's GraphQL ids, GitLab's hexadecimal discussion ids
+fn check_thread_id(kind: Kind, id: &str) -> Result<()> {
+    let ok = match kind {
+        Kind::Github => !id.is_empty() && id.len() <= 100 && id.chars().all(|c| c.is_ascii_alphanumeric() || "_-=".contains(c)),
+        Kind::Gitlab => !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit()),
+    };
+    if ok { Ok(()) } else { Err(AppError::invalid("Invalid thread")) }
+}
+
+/// Answers a review thread at once.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command takes its arguments one by one
+pub async fn thread_reply(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    connector: String,
+    repo: String,
+    number: u64,
+    thread: String,
+    body: String,
+) -> Result<()> {
+    let connector: Connector = connector_for(&db, &connector, &repo, number)?;
+    check_thread_id(connector.kind, &thread)?;
+    let body = check_body(&body, "reply")?;
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    match connector.kind {
+        Kind::Github => crate::github::reply(&api, &thread, &body).await,
+        Kind::Gitlab => crate::gitlab::reply(&api, &repo, number, &thread, &body).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn puts_loose_drafts_in_the_reviews_text() {
+        let line = Draft { id: 1, path: Some("a.rs".into()), line: Some(3), body: "Gone line".into(), ..Draft::default() };
+        let general = Draft { id: 2, body: "Overall".into(), ..Draft::default() };
+        assert_eq!(review_text("Thanks", &[&line, &general]), "Thanks\n\n---\n\n**a.rs:3**\n\nGone line\n\n---\n\nOverall");
+        assert_eq!(review_text("  ", &[]), "");
+    }
+
+    #[test]
+    fn sends_one_review_at_a_time_per_pull_request() {
+        let sending = Sending::default();
+        let first = sending.start("github.com/a/b#1").unwrap();
+        assert_eq!(sending.start("github.com/a/b#1").err().map(|e| e.kind), Some("busy"));
+        assert!(sending.start("github.com/a/b#2").is_ok());
+        drop(first);
+        assert!(sending.start("github.com/a/b#1").is_ok());
+    }
+
+    #[test]
+    fn checks_what_reaches_the_host() {
+        assert!(check_body("  ", "comment").is_err());
+        assert!(check_body(&"x".repeat(MAX_BODY + 1), "comment").is_err());
+        assert_eq!(check_body(" ok ", "comment").unwrap(), "ok");
+        for bad in ["", "/etc/passwd", "a/../b", "a\nb"] {
+            assert!(check_path(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_path("src/a b.rs").is_ok());
+        assert!(check_thread_id(Kind::Github, "PRRT_kwDOAbc-12=").is_ok());
+        assert!(check_thread_id(Kind::Github, "x/../y").is_err());
+        assert!(check_thread_id(Kind::Gitlab, "6a9c1750b37d513a43987b574953fceb50b03ce7").is_ok());
+        assert!(check_thread_id(Kind::Gitlab, "notes/1").is_err());
+        assert!(check_sha(&"a".repeat(40)).is_ok());
+        assert!(check_sha("HEAD").is_err());
+    }
+}

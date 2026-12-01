@@ -13,6 +13,7 @@ import {
   usePrDetail,
   usePrFiles,
   useRuns,
+  useSprocketReady,
   useSprocketSession,
 } from '@/lib/queries'
 
@@ -29,7 +30,7 @@ export function usePr(id: PrId) {
   const detail = usePrDetail(id)
   const files = usePrFiles(id)
   const sprocket = useSprocketSession()
-  const connected = !!sprocket.data?.reachable
+  const connected = useSprocketReady()
   const runs = useRuns(id, connected)
   const latest = runs.data?.[0]
   const findings = useFindings(latest)

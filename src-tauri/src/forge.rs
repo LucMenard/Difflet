@@ -321,7 +321,18 @@ impl Api<'_> {
     /// Why the host refused a call, in words: a token it doesn't take, the rate limit, or a permission the token lacks.
     pub fn refusal(&self, status: StatusCode, headers: &HeaderMap, body: &Value) -> AppError {
         let label = self.label();
-        let said = body["message"].as_str().or(body["error_description"].as_str()).or(body["error"].as_str()).unwrap_or_default();
+        let message = body["message"].as_str().or(body["error_description"].as_str()).or(body["error"].as_str()).unwrap_or_default();
+        // GitHub says why a write was refused in `errors` ("Can not approve your own pull request"), its message being
+        // only "Unprocessable Entity"; GitLab sometimes gives `message` as an object or a list
+        let details: Vec<String> = body["errors"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.as_str().map(str::to_string).or_else(|| e["message"].as_str().map(str::to_string)))
+            .chain(if body["message"].is_object() || body["message"].is_array() { Some(body["message"].to_string()) } else { None })
+            .collect();
+        let joined = if details.is_empty() { message.to_string() } else if message.is_empty() { details.join("; ") } else { format!("{message}: {}", details.join("; ")) };
+        let said = joined.as_str();
         let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
         let name = &self.connector.name;
         match status {
@@ -342,7 +353,7 @@ impl Api<'_> {
                 } else if status == StatusCode::NOT_FOUND {
                     message.push_str(". The token may not reach this project");
                 } else if status == StatusCode::FORBIDDEN && self.connector.kind == Kind::Gitlab {
-                    message.push_str(". The token needs the read_api scope");
+                    message.push_str(". The token needs the api scope to post (read_api to read)");
                 }
                 AppError::new("forge", message)
             }

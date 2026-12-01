@@ -3,10 +3,12 @@
 //! A merge request is shown as a pull request: its `iid` is the number, its project's full path (`group/sub/project`)
 //! the repository, its diff notes the review threads, its head pipeline the checks.
 
-use serde_json::Value;
+use reqwest::Method;
+use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines};
+use crate::review::LineComment;
 
 /// Pages of 100 read at most, for diffs and discussions
 const MAX_PAGES: usize = 30;
@@ -225,6 +227,60 @@ pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> 
     detail_from(&api.connector.id, repo, &mr, &discussions, &approved_by, warnings)
 }
 
+/// The commits a comment on a line is anchored to
+pub struct DiffRefs {
+    pub base: String,
+    pub start: String,
+    pub head: String,
+}
+
+pub async fn diff_refs(api: &Api<'_>, repo: &str, number: u64) -> Result<DiffRefs> {
+    let mr = api.get(&format!("/projects/{}/merge_requests/{number}", project(repo))).await?.body;
+    let refs = &mr["diff_refs"];
+    let get = |k: &str| refs[k].as_str().map(str::to_string).ok_or_else(|| error("GitLab didn't give the merge request's commits yet: try again in a moment"));
+    Ok(DiffRefs { base: get("base_sha")?, start: get("start_sha")?, head: get("head_sha")? })
+}
+
+/// A discussion on a line of the merge request's version: an added line by its new number, an unchanged one by both,
+/// a renamed file by both its paths.
+pub async fn comment_on_line(api: &Api<'_>, repo: &str, number: u64, refs: &DiffRefs, comment: &LineComment<'_>) -> Result<()> {
+    let mut body = json!({
+        "body": comment.body,
+        "position": {
+            "position_type": "text",
+            "base_sha": refs.base,
+            "start_sha": refs.start,
+            "head_sha": refs.head,
+            "old_path": comment.old_path.unwrap_or(comment.path),
+            "new_path": comment.path,
+            "new_line": comment.line,
+        }
+    });
+    if let Some(old) = comment.old_line {
+        body["position"]["old_line"] = json!(old);
+    }
+    let url = format!("{}/projects/{}/merge_requests/{number}/discussions", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&body)).await.map(drop)
+}
+
+/// A comment on the merge request as a whole
+pub async fn note(api: &Api<'_>, repo: &str, number: u64, text: &str) -> Result<()> {
+    let url = format!("{}/projects/{}/merge_requests/{number}/notes", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&json!({ "body": text }))).await.map(drop)
+}
+
+/// Approves it, at the head commit you reviewed: GitLab refuses if it moved since
+pub async fn approve(api: &Api<'_>, repo: &str, number: u64, head_sha: &str) -> Result<()> {
+    let url = format!("{}/projects/{}/merge_requests/{number}/approve", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&json!({ "sha": head_sha }))).await.map(drop)
+}
+
+/// Answers a discussion
+pub async fn reply(api: &Api<'_>, repo: &str, number: u64, discussion: &str, body: &str) -> Result<()> {
+    let url = format!("{}/projects/{}/merge_requests/{number}/discussions/{discussion}/notes", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&json!({ "body": body }))).await.map(drop)
+}
+
 fn files_from(diffs: &[Value]) -> Vec<PrFile> {
     diffs
         .iter()
@@ -271,7 +327,6 @@ pub async fn files(api: &Api<'_>, repo: &str, number: u64) -> Result<Vec<PrFile>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     #[test]
     fn reads_merge_requests_into_the_list() {

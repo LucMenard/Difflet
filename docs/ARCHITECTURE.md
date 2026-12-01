@@ -173,16 +173,25 @@ An explanation never changes a file. Sprocket runs it with read-only tools whate
 
 ### Post and submit
 
-- *Post* adds the finding to your drafts, on its line, with its title and body as the comment. Drafts stay in PR
-  Reviewer's SQLite, so you can edit or undo one, and nobody sees them yet.
-- *Request changes*, *Comment* and *Approve* open a dialog that lists the drafts and lets you edit them. Then one call,
-  `POST /repos/{o}/{r}/pulls/{n}/reviews` with `event` and `comments`, creates and submits the review with all of
-  them.
+Built on 2026-12-01.
+
+- *Post* adds the finding to your drafts, on its line, with its title and body as the comment; its suggested change
+  only if you tick it. A comment can also be drafted on any line of the diff. Drafts stay in Difflet's SQLite (keyed
+  by host and path), so you can edit or remove one, and nobody sees them yet.
+- *Your review*, under the files, lists the drafts and the review's text. *Comment*, *Request changes* and *Approve*
+  ask you to confirm, then send:
+  - on GitHub, one call, `POST /repos/{o}/{r}/pulls/{n}/reviews` with `commit_id`, `event`, `body` and `comments`, so
+    all of them go or none;
+  - on GitLab, a discussion per draft (anchored with the merge request's `diff_refs`), then a note for the text, then
+    `POST …/approve` with the head commit. A draft is removed as soon as it is posted, so a failure halfway leaves only
+    the rest. GitLab has no *Request changes* here.
+  - A draft whose line the diff no longer shows goes in the review's text, with its file and line.
   - Why not a pending review on GitHub: REST can't add a comment to a pending review (only GraphQL can), and GitHub
     allows one pending review per person per PR, so a review you started on github.com would get in the way.
-- *Reply* on a thread posts at once, after you confirm the text.
+- *Reply* on a thread posts at once (GitHub: GraphQL `addPullRequestReviewThreadReply`; GitLab: a note on the
+  discussion).
 - A finding's text and its suggested change come from an agent that read the PR author's code, so they are
-  untrusted: a suggestion is shown as a diff and posted only as a GitHub suggestion you choose to post, never applied.
+  untrusted: a suggestion is shown, and posted only as plain text in a comment you chose to post, never applied.
 - *Dismiss* is local: it hides the finding and keeps your reason. A later slice can send dismissals back to the
   reviewer's instructions ("Dismiss: hide it and teach the agent" on the canvas).
 

@@ -6,7 +6,7 @@ and [docs/adr](docs/adr).
 
 ## What it does so far
 
-The first slice:
+What it does:
 
 - **The list**: your pull requests to review, your own, and the ones you reviewed that are closed, from every
   connector at once: GitHub, GitHub Enterprise, GitLab and self-hosted GitLab.
@@ -16,8 +16,14 @@ The first slice:
   dismissed (kept here, with a reason).
 - **Explain**: ask an agent about a finding, a thread, a file, a line or the whole pull request. It only reads. The
   answer shows as it is written, follow-ups continue the same session, and the question stays with its item.
+- **Your review**: *Post* a finding, or comment on any line of the diff. Comments stay drafts in Difflet, which you
+  edit or remove, until you send them all with *Comment*, *Request changes* or *Approve*. *Reply* answers a thread at
+  once. On GitLab each comment becomes a discussion, and there is no *Request changes*.
 
-Not yet: posting comments and submitting a review, drag and drop, *Viewed* marks, the command palette, Fix.
+Without Sprocket, Difflet is a pull request client and nothing more: reviews by agents, findings and explanations
+aren't shown at all.
+
+Not yet: drag and drop, *Viewed* marks, the command palette, Fix.
 
 ## Setting it up
 
@@ -26,7 +32,7 @@ Not yet: posting comments and submitting a review, drag and drop, *Viewed* marks
    - GitHub: a fine-grained token with *Pull requests: Read and write*, *Contents: Read*, *Metadata: Read* and
      *Commit statuses: Read*, or a classic token with `repo`;
    - GitHub Enterprise: a classic token with `repo` (authorized for SAML single sign-on if your organization uses it);
-   - GitLab: a personal access token with `read_api`.
+   - GitLab: a personal access token with `api` (`read_api` only reads: no posting).
 
    Tokens are kept in Windows Credential Manager.
 2. **Sprocket**: Settings › Accounts. Its address (`127.0.0.1:47821` by default). On this computer its token is found

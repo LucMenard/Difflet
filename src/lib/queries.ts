@@ -6,8 +6,33 @@ export function useConnectors() {
   return useQuery({ queryKey: ['connectors'], queryFn: api.connectors, staleTime: Infinity })
 }
 
+/** When Sprocket last answered, so one missed poll doesn't hide what it offers */
+let sprocketSeenAt = 0
+const SPROCKET_GRACE = 150_000
+
 export function useSprocketSession() {
-  return useQuery({ queryKey: ['sprocket-session'], queryFn: api.sprocketSession, refetchInterval: 60_000 })
+  return useQuery({
+    queryKey: ['sprocket-session'],
+    queryFn: async () => {
+      const session = await api.sprocketSession()
+      if (session?.reachable) sprocketSeenAt = Date.now()
+      return session
+    },
+    refetchInterval: 60_000,
+  })
+}
+
+/** Whether Sprocket answers: without it, what it offers (reviews, findings, explanations) isn't shown at all. It must
+ * have stopped answering for a few minutes to count as gone, so a hiccup doesn't close an explanation being read. */
+export function useSprocketReady(): boolean {
+  const session = useSprocketSession()
+  if (session.data?.reachable) return true
+  if (session.data === null) return false
+  return sprocketSeenAt > 0 && session.dataUpdatedAt - sprocketSeenAt < SPROCKET_GRACE
+}
+
+export function useDrafts(id: PrId) {
+  return useQuery({ queryKey: ['drafts', id.connector, id.repo, id.number], queryFn: () => api.drafts(id) })
 }
 
 export function usePrList(tab: ListTab, enabled: boolean) {
