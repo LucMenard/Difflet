@@ -74,7 +74,7 @@ pub fn run() {
             }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let db = db::Db::open(&dir.join("pr-reviewer.db")).map_err(|e| e.message)?;
+            let db = db::Db::open(&dir.join("difflet.db")).map_err(|e| e.message)?;
             app.manage(db);
             show_window_when_ready(app);
             Ok(())

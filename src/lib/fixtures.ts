@@ -141,7 +141,7 @@ const run: Run = {
   state: 'passed',
   startedAt: new Date(Date.now() - 600_000).toISOString(),
   endedAt: new Date(Date.now() - 300_000).toISOString(),
-  startedBy: 'PR Reviewer: luc',
+  startedBy: 'Difflet: luc',
   pullRequest: { headSha: SHA },
   jobs: [
     { id: 'a1', stepId: 'code_review', kind: 'agent', state: 'done', output: null, error: null, costUsd: 0.31, superseded: false, scope: '' },

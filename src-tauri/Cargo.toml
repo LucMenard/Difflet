@@ -1,5 +1,5 @@
 [package]
-name = "pr-reviewer"
+name = "difflet"
 version = "0.1.0"
 description = "Review GitHub pull requests with Sprocket's agents"
 license = "MIT"
@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.90"
 
 [lib]
-name = "pr_reviewer_lib"
+name = "difflet_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

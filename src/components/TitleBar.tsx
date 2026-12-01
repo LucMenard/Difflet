@@ -27,13 +27,13 @@ function ControlButton({ label, onClick, danger, children }: { label: string; on
  * maximises it on a double click; its right end has the usual three buttons.
  */
 export function TitleBar() {
-  const [title, setTitle] = useState('PR Reviewer')
+  const [title, setTitle] = useState('Difflet')
   const [maximized, setMaximized] = useState(false)
 
   useEffect(() => {
     if (!inTauri) return
     const win = getCurrentWindow()
-    // "PR Reviewer Dev" in the development build, as its own config says
+    // "Difflet Dev" in the development build, as its own config says
     win.title().then(setTitle).catch(() => {})
     const sync = () => win.isMaximized().then(setMaximized).catch(() => {})
     void sync()

@@ -1,6 +1,6 @@
-# 0001: PR Reviewer is a desktop pull request client that uses Sprocket's agents
+# 0001: Difflet is a desktop pull request client that uses Sprocket's agents
 
-Date: 2026-11-30. Status: proposed. "PR Reviewer" is a working name.
+Date: 2026-11-30. Status: proposed.
 
 ## Context
 
@@ -17,7 +17,7 @@ What we want from it:
 
 ## Decision
 
-- PR Reviewer is a separate Tauri 2 desktop app, with the same stack as Tracket and Sprocket, and Windows only.
+- Difflet is a separate Tauri 2 desktop app, with the same stack as Tracket and Sprocket, and Windows only.
 - It owns everything GitHub: reading PRs, threads and checks, and every write (comments, replies, review decisions),
   made only when you click. It authenticates with a fine-grained personal access token kept in Credential Manager
   and read only by the Rust side.
@@ -40,4 +40,4 @@ What we want from it:
   reviewed by agents.
 - Fix is harder than Review. It needs a branch that tracks the PR's head, a push, and a way to handle forks. Leaving it
   out of the first slice keeps every agent action read-only.
-- Like Sprocket, nothing progresses while Sprocket is closed. PR Reviewer says so instead of failing silently.
+- Like Sprocket, nothing progresses while Sprocket is closed. Difflet says so instead of failing silently.

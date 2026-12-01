@@ -1,4 +1,4 @@
-# PR Reviewer (working name)
+# Difflet
 
 A desktop client for reviewing GitHub pull requests with Claude agents, run through [Sprocket](../sprocket). A
 companion to Sprocket and [Tracket](../tracket). How it is built and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -35,7 +35,7 @@ npm install
 npm run tauri dev
 ```
 
-`tauri dev` builds "PR Reviewer Dev", with its own identifier and icon, on port 1440 (Tracket uses 1420 and Sprocket
+`tauri dev` builds "Difflet Dev", with its own identifier and icon, on port 1440 (Tracket uses 1420 and Sprocket
 1430). `npm run dev` alone serves the interface in a browser with made-up data (`src/lib/fixtures.ts`), to look at the
 screens without GitHub or Sprocket.
 
