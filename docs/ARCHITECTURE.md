@@ -18,8 +18,10 @@ The targeted UI is the canvas "Task & Agent Tracker", page V2, artboards *PR Rev
 Reviewer: dragging a finding* (<https://claude.ai/artifact/S7Nf5NYeo2puioSakzyojM>). This document says what we build
 first and how.
 
-**Status (2026-12-01):** the first slice is built (list, pane, Review, Explain), except posting and submitting a
-review, drag and drop and the *Viewed* mark. It has run only against made-up data, not yet against GitHub or Sprocket.
+**Status:** built so far: connectors (GitHub, GitHub Enterprise, GitLab), the list, the pull request pane with its
+Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette. Not
+built: Fix, drag and drop, automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
+made-up data.
 
 ## Decisions (2026-11-30)
 
@@ -107,19 +109,32 @@ The screens follow the canvas:
 
 1. **The list** on the left: tabs *To review*, *Mine*, *Agents*, *Done*, a search, and per PR its checks and its agent
    state (*Reviewing*, *Needs you*, *Review failed*).
-2. **The PR pane:**
-   - the header: title, branch, *Review with Sprocket*, *Open on GitHub*, *Refresh*;
-   - the fields: author, checks, size, Jira key, reviewers;
-   - **Agent review**: the run's steps as chips (from Sprocket's run view), the summary, and the findings with
-     *Explain*, *Post* and *Dismiss*;
-   - **Threads**: open review threads from people, with *Explain* and *Reply*;
-   - **Files** and **the diff**, with findings and threads shown under the lines they point to, and a *Viewed* mark
-     per file (GitHub's own);
-   - **Your review**: the count of comments ready, then *Request changes*, *Comment* or *Approve*.
+2. **The PR pane** (reworked on the canvas's second version):
+   - the header: title, branch, *Review with Sprocket*, *Open in the browser*, *Refresh*, then two tabs;
+   - **Overview**: the fields (author, checks, size, reviewers), **Agent review** (the run's steps as chips, the
+     summary, the findings with *Explain*, *Post* and *Dismiss*) and **Threads** (people's open review threads, with
+     *Explain* and *Reply*);
+   - **Files**: the file list, then *One file* or *All files* (each file folds, and has a *Viewed* box). A line of
+     the diff is a button: a click selects it, Shift+click selects a range within its hunk, removed lines included,
+     and a comment box opens under the last line with *Suggest a change*, *Ask Reviewer about this* and *Add comment*.
+     Under a line sit the agent's findings (*Publish*, *Talk about this*, *Dismiss*), people's threads, your pending
+     comments (*Edit*, *Delete*) and the agent's answer to you (*Turn into comment*, *Ask more*, *Hide*);
+   - **Your review**, under both tabs: the count of comments ready, then *Comment…*, *Request changes…* or
+     *Approve…*, which open the submit dialog (verdict, summary, your comments each ticked or not).
+
+   Where it departs from the canvas, on purpose: *Publish* adds a finding to your review instead of posting it at
+   once; the dialog lists only comments you drafted, never findings you didn't open; the summary starts empty (no
+   agent drafts one); *Viewed* is kept in Difflet (GitLab has no API for it), by a mark of the file's diff, so a file
+   that changes is to view again.
 3. **The question panel**: it opens on the side when you explain something. It shows the item, the answer as it
-   comes, and a box for follow-ups. Questions stay attached to their item.
-4. **Drag and drop**: dragging a PR, an item or a file shows the canvas's overlay of targets. The first slice keeps
-   only the targets it can do:
+   comes, and a box for follow-ups. Questions stay attached to their item. A question about lines of the diff is
+   answered under the line instead, for you only.
+4. **The layout**: the title bar's button or Ctrl B hides the sidebar; the sidebar, the file list and the question
+   panel resize by dragging their edge or with the arrow keys; the widths are kept in the window's storage.
+5. **The command palette** (Ctrl K): the pull requests of the lists, and actions on the open one (review workflows,
+   explain, submit, tabs, open in the browser).
+6. **Drag and drop** (not built yet): dragging a PR, an item or a file shows the canvas's overlay of targets. The
+   first version keeps only the targets it can do:
 
    | Dragged | Targets in the first slice | Later |
    | --- | --- | --- |
@@ -129,7 +144,7 @@ The screens follow the canvas:
    | A file | *Explain this file*, *Review only this file*, *Mark as viewed* | *Write tests for it*, *Ask the code owner* |
 
    Every action is also a button or a menu entry. Dragging is a shortcut, never the only way.
-5. **Settings**: GitHub token, Sprocket sign-in, repository mapping, the default review workflow.
+7. **Settings**: connectors, Sprocket sign-in, repository mapping, the default review workflow.
 
 ## How the first slice works
 

@@ -6,24 +6,32 @@ and [docs/adr](docs/adr).
 
 ## What it does so far
 
-What it does:
-
 - **The list**: your pull requests to review, your own, and the ones you reviewed that are closed, from every
-  connector at once: GitHub, GitHub Enterprise, GitLab and self-hosted GitLab.
-- **The pull request**: its fields and checks, the open review threads, the files and their diff.
+  connector at once: GitHub, GitHub Enterprise, GitLab and self-hosted GitLab. Ctrl B hides it; Ctrl K searches it.
+- **The pull request**, in two tabs:
+  - *Overview*: its fields and checks, the agents' review, the open review threads;
+  - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in Difflet only: it doesn't change the
+    host's own; a file that changes is to view again).
+- **Commenting on the diff**: click a line, or Shift+click a second one for a range within a hunk, removed lines
+  included. *Suggest a change* starts from the selected lines. Comments stay drafts, shown under their lines, which you
+  edit or delete.
+- **Your review**: *Comment…*, *Request changes…* or *Approve…* open a dialog with the summary and your drafts, each
+  ticked to send or not. *Reply* answers a thread at once. On GitLab each comment becomes a discussion, a range is
+  posted on its last line, and there is no *Request changes*.
 - **Review with Sprocket**: makes a checkout of the pull request and starts a review workflow on it in Sprocket. The
-  run's steps, its summary and its findings show in the pane and under the lines they point to. A finding can be
-  dismissed (kept here, with a reason).
-- **Explain**: ask an agent about a finding, a thread, a file, a line or the whole pull request. It only reads. The
-  answer shows as it is written, follow-ups continue the same session, and the question stays with its item.
-- **Your review**: *Post* a finding, or comment on any line of the diff. Comments stay drafts in Difflet, which you
-  edit or remove, until you send them all with *Comment*, *Request changes* or *Approve*. *Reply* answers a thread at
-  once. On GitLab each comment becomes a discussion, and there is no *Request changes*.
+  run's steps, its summary and its findings show in the Overview and under the lines they point to, where *Publish*
+  adds one to your review, *Talk about this* opens it in the panel, and *Dismiss* hides it (kept here).
+- **Explain**: ask an agent about a finding, a thread, a file or the whole pull request in the side panel, or about
+  the lines you selected with *Ask Reviewer about this*: that answer shows under the line, for you only, until you
+  turn it into a comment. The agent only reads.
+- **The command palette** (Ctrl K): find a pull request, or run an action on the one that is open.
+
+The sidebar, the file list and the Explain panel resize by dragging their edge (or with the arrow keys).
 
 Without Sprocket, Difflet is a pull request client and nothing more: reviews by agents, findings and explanations
 aren't shown at all.
 
-Not yet: drag and drop, *Viewed* marks, the command palette, Fix.
+Not yet: drag and drop, Fix, automatic reviews.
 
 ## Setting it up
 

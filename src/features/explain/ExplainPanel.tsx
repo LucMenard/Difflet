@@ -5,27 +5,21 @@ import { Markdown } from '@/components/Markdown'
 import { Mark, Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type PrDetail, type PrId, type Question } from '@/lib/api'
-import { excerpt } from '@/lib/diff'
-import { agentFor, buildContext, DEFAULT_QUESTION, itemKey, itemTitle, type Item } from '@/lib/items'
-import { prKey, useItemQuestions, useQuestion, useSettings } from '@/lib/queries'
+import { draftFromFinding } from '@/lib/drafting'
+import { DEFAULT_QUESTION, itemKey, itemTitle, type Item } from '@/lib/items'
+import { useLayout } from '@/lib/layout'
+import { prKey, useDrafts, useItemQuestions, useQuestion } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { SeverityBadge } from '@/features/pr/AgentReview'
+import { useAddDraft } from '@/features/pr/drafts'
 import { where } from '@/features/pr/places'
-import { prRef, useLogin, usePr } from '@/features/pr/usePr'
-
-/** The agent type asked about threads, files and lines when Settings names none */
-export const DEFAULT_EXPLAIN_AGENT = 'code-reviewer'
+import { usePr } from '@/features/pr/usePr'
+import { useAgentFor, useAsk } from './useAsk'
 
 const STATES: Record<string, string> = {
   failed: 'The answer failed',
   stopped: 'Stopped',
   interrupted: 'Interrupted (Sprocket or its agents stopped)',
-}
-
-function lineOf(item: Item): { path: string; line: number } | null {
-  if (item.kind === 'finding' && item.finding.file && item.finding.line) return { path: item.finding.file, line: item.finding.line }
-  if (item.kind === 'line') return { path: item.path, line: item.line }
-  return null
 }
 
 function Turns({ question }: { question: Question }) {
@@ -73,39 +67,37 @@ export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
   const [justAsked, setJustAsked] = useState<string | null>(null)
   const id = fresh ? undefined : (justAsked ?? asked.data?.[key])
   const question = useQuestion(id)
-  const settings = useSettings()
-  const login = useLogin(prId.connector)
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
   const [fromReviewer, setFromReviewer] = useState(false)
 
-  const agent = agentFor(item, settings.data?.explainAgent ?? DEFAULT_EXPLAIN_AGENT)
+  const agent = useAgentFor(item)
+  const exW = useLayout((s) => s.exW)
+  const drafts = useDrafts(prId)
+  const addDraft = useAddDraft(prId)
+  const dismiss = useMutation({
+    mutationFn: (findingId: number) => api.dismissFinding(prId, String(findingId), null, false),
+    onSuccess: () => close(null),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['dismissed', ...prKey(prId)] }),
+  })
   const reviewerJob = item.kind === 'finding' ? item.finding.jobIds[0] ?? null : null
 
-  const ask = useMutation({
-    mutationFn: async (questionText: string) => {
-      if (!pr) throw new Error('The pull request is still loading')
-      const at = lineOf(item)
-      const rows = at ? state.diffs.get(at.path) : undefined
-      const context = buildContext(pr, item, at && rows ? excerpt(rows, at.line) : null)
-      return api.ask({
-        item: key,
-        agentType: agent,
-        context,
-        question: questionText,
-        pullRequest: prRef(pr),
-        fromJob: fromReviewer ? reviewerJob : null,
-        askedBy: login,
-      })
-    },
-    onSuccess: (q) => {
-      setJustAsked(q.id)
-      setFresh(false)
-      setText('')
-      queryClient.setQueryData(['question', q.id], q)
-      void queryClient.invalidateQueries({ queryKey: ['item-questions', ...prKey(prId)] })
-    },
-  })
+  const asking = useAsk(prId)
+  const ask = {
+    mutate: (questionText: string) =>
+      asking.mutate(
+        { item, question: questionText, fromJob: fromReviewer ? reviewerJob : null },
+        {
+          onSuccess: (q) => {
+            setJustAsked(q.id)
+            setFresh(false)
+            setText('')
+          },
+        },
+      ),
+    isPending: asking.isPending,
+    error: asking.error,
+  }
   const followUp = useMutation({
     mutationFn: (questionText: string) => api.followUp(id!, questionText),
     onSuccess: (q) => {
@@ -130,7 +122,7 @@ export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
   }
 
   return (
-    <aside aria-label="Explanation" className="flex w-[26rem] shrink-0 flex-col border-l bg-background">
+    <aside aria-label="Explanation" style={{ width: exW }} className="flex max-w-full shrink-0 flex-col bg-background">
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <Mark className="size-4" />
         <span className="text-sm font-semibold">Explain</span>
@@ -209,6 +201,23 @@ export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
           </div>
         </div>
       </form>
+      {item.kind === 'finding' && (
+        <div className="flex flex-wrap gap-1.5 border-t px-3 py-2">
+          {pr?.state === 'OPEN' && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={addDraft.isPending || (drafts.data ?? []).some((d) => d.finding === String(item.finding.id))}
+              onClick={() => addDraft.mutate(draftFromFinding(item.finding, item.finding.file ? state.diffs.get(item.finding.file) : undefined, state.files.data, false))}
+            >
+              {(drafts.data ?? []).some((d) => d.finding === String(item.finding.id)) ? 'In your review' : 'Post as review comment'}
+            </Button>
+          )}
+          <Button size="xs" variant="ghost" disabled={dismiss.isPending} onClick={() => dismiss.mutate(item.finding.id)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
     </aside>
   )
 }

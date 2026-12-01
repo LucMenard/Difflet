@@ -6,7 +6,7 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/ExplainPanel'
+import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/useAsk'
 import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/lib/api'
 import { openLink } from '@/lib/links'
 import { useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
@@ -438,7 +438,7 @@ export function SettingsDialog() {
   const openSettings = useApp((s) => s.openSettings)
   const close = useApp((s) => s.closeSettings)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !useApp.getState().paletteOpen && close()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [close])

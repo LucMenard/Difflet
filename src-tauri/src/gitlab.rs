@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines};
+use crate::db::Side;
 use crate::review::LineComment;
 
 /// Pages of 100 read at most, for diffs and discussions
@@ -133,11 +134,17 @@ fn threads_of(discussions: &[Value], head_sha: &str) -> Vec<Thread> {
             let position = &first["position"];
             let path = position["new_path"].as_str().or(position["old_path"].as_str())?.to_string();
             let resolvable: Vec<&&Value> = notes.iter().filter(|n| n["resolvable"].as_bool().unwrap_or(false)).collect();
-            let line = position["new_line"].as_u64();
+            // On a removed line GitLab gives the old number alone
+            let (line, side) = match (position["new_line"].as_u64(), position["old_line"].as_u64()) {
+                (Some(new), _) => (Some(new), Side::New),
+                (None, Some(old)) => (Some(old), Side::Old),
+                (None, None) => (None, Side::New),
+            };
             Some(Thread {
                 id: text(&d["id"]),
                 path,
                 line,
+                side,
                 start_line: position["line_range"]["start"]["new_line"].as_u64().filter(|start| Some(*start) != line),
                 resolved: !resolvable.is_empty() && resolvable.iter().all(|n| n["resolved"].as_bool().unwrap_or(false)),
                 // Left on an older version of the merge request: GitLab keeps the line it was on then
@@ -244,8 +251,20 @@ pub async fn diff_refs(api: &Api<'_>, repo: &str, number: u64) -> Result<DiffRef
 /// A discussion on a line of the merge request's version: an added line by its new number, an unchanged one by both,
 /// a renamed file by both its paths.
 pub async fn comment_on_line(api: &Api<'_>, repo: &str, number: u64, refs: &DiffRefs, comment: &LineComment<'_>) -> Result<()> {
+    let body = discussion(refs, comment);
+    let url = format!("{}/projects/{}/merge_requests/{number}/discussions", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&body)).await.map(drop)
+}
+
+/// The discussion's body and position. A removed line is placed by its old number alone. A range is posted on its
+/// last line, the range named in the text: GitLab's own ranges need line codes this app doesn't compute.
+fn discussion(refs: &DiffRefs, comment: &LineComment<'_>) -> Value {
+    let text = match comment.start {
+        Some((start, _)) if start != comment.line => format!("**Lines {start}–{}**\n\n{}", comment.line, comment.body),
+        _ => comment.body.to_string(),
+    };
     let mut body = json!({
-        "body": comment.body,
+        "body": text,
         "position": {
             "position_type": "text",
             "base_sha": refs.base,
@@ -253,14 +272,17 @@ pub async fn comment_on_line(api: &Api<'_>, repo: &str, number: u64, refs: &Diff
             "head_sha": refs.head,
             "old_path": comment.old_path.unwrap_or(comment.path),
             "new_path": comment.path,
-            "new_line": comment.line,
         }
     });
-    if let Some(old) = comment.old_line {
-        body["position"]["old_line"] = json!(old);
+    if comment.side == Side::Old {
+        body["position"]["old_line"] = json!(comment.line);
+    } else {
+        body["position"]["new_line"] = json!(comment.line);
+        if let Some(old) = comment.old_line {
+            body["position"]["old_line"] = json!(old);
+        }
     }
-    let url = format!("{}/projects/{}/merge_requests/{number}/discussions", api.connector.api(), project(repo));
-    api.send(Method::POST, &url, Some(&body)).await.map(drop)
+    body
 }
 
 /// A comment on the merge request as a whole
@@ -360,7 +382,7 @@ mod tests {
             json!({ "id": "d2", "notes": [ { "id": 103, "system": true, "body": "added 1 commit" } ] }),
             json!({ "id": "d3", "notes": [ { "id": 104, "system": false, "body": "LGTM overall", "author": { "username": "bo" } } ] }),
             json!({ "id": "d4", "notes": [ { "id": 105, "system": false, "resolvable": true, "resolved": true, "body": "old",
-                "position": { "new_path": "a.rs", "old_path": "a.rs", "new_line": 9, "old_line": 4, "head_sha": "c".repeat(40) } } ] })
+                "position": { "new_path": "a.rs", "old_path": "a.rs", "new_line": null, "old_line": 4, "head_sha": "c".repeat(40) } } ] })
         ];
         let pr = detail_from("c2", "team/charts", &mr, &discussions, &["bo".to_string()], vec![]).unwrap();
         assert_eq!(pr.head_sha, "b".repeat(40));
@@ -375,7 +397,26 @@ mod tests {
         assert_eq!(pr.threads[0].comments.len(), 2);
         assert_eq!(pr.threads[0].comments[0].url, "https://gitlab.acme.net/team/charts/-/merge_requests/12#note_101");
         assert!(pr.threads[1].resolved && pr.threads[1].outdated);
+        assert_eq!((pr.threads[1].line, pr.threads[1].side), (Some(4), Side::Old));
+        assert_eq!(pr.threads[0].side, Side::New);
         assert!(!pr.threads[0].outdated);
+    }
+
+    #[test]
+    fn places_discussions_on_added_unchanged_and_removed_lines() {
+        let refs = DiffRefs { base: "b".into(), start: "s".into(), head: "h".into() };
+        let added = LineComment { path: "a.rs", line: 4, body: "x", old_line: None, old_path: None, side: Side::New, start: None };
+        let p = &discussion(&refs, &added)["position"];
+        assert_eq!((p["new_line"].as_u64(), p.get("old_line").is_none()), (Some(4), true));
+        let unchanged = LineComment { old_line: Some(3), ..added };
+        assert_eq!(discussion(&refs, &unchanged)["position"]["old_line"], 3);
+        let removed = LineComment { side: Side::Old, old_path: Some("old.rs"), ..added };
+        let p = &discussion(&refs, &removed)["position"];
+        assert_eq!((p["old_line"].as_u64(), p.get("new_line").is_none(), p["old_path"].as_str()), (Some(4), true, Some("old.rs")));
+        let range = LineComment { line: 9, start: Some((7, Side::New)), ..added };
+        let d = discussion(&refs, &range);
+        assert_eq!(d["body"], "**Lines 7–9**\n\nx");
+        assert_eq!(d["position"]["new_line"], 9);
     }
 
     #[test]

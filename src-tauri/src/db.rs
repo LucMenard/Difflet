@@ -78,6 +78,19 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE drafts ADD COLUMN old_line INTEGER;
     ALTER TABLE drafts ADD COLUMN old_path TEXT;
     "#,
+    // 5: a draft on a removed line (`side` old) or on a range of lines (from `start_line`), and the files you marked
+    // as viewed, with a mark of their diff so a file that changed is to view again
+    r#"
+    ALTER TABLE drafts ADD COLUMN side TEXT NOT NULL DEFAULT 'new';
+    ALTER TABLE drafts ADD COLUMN start_line INTEGER;
+    ALTER TABLE drafts ADD COLUMN start_side TEXT;
+    CREATE TABLE viewed (
+        pr_key  TEXT NOT NULL,
+        path    TEXT NOT NULL,
+        mark    TEXT NOT NULL,
+        PRIMARY KEY (pr_key, path)
+    );
+    "#,
 ];
 
 /// The settings the interface may read and write
@@ -207,7 +220,7 @@ impl Db {
     pub fn drafts(&self, pr_key: &str) -> Result<Vec<Draft>> {
         self.with(|c| {
             let mut stmt =
-                c.prepare("SELECT id, path, line, body, finding, old_line, old_path FROM drafts WHERE pr_key = ?1 ORDER BY path, line, id")?;
+                c.prepare("SELECT id, path, line, body, finding, old_line, old_path, side, start_line, start_side FROM drafts WHERE pr_key = ?1 ORDER BY path, line, id")?;
             stmt.query_map([pr_key], draft_from)?.collect()
         })
     }
@@ -216,7 +229,7 @@ impl Db {
     pub fn draft_of_finding(&self, pr_key: &str, finding: &str) -> Result<Option<Draft>> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, path, line, body, finding, old_line, old_path FROM drafts WHERE pr_key = ?1 AND finding = ?2",
+                "SELECT id, path, line, body, finding, old_line, old_path, side, start_line, start_side FROM drafts WHERE pr_key = ?1 AND finding = ?2",
                 [pr_key, finding],
                 draft_from,
             )
@@ -228,10 +241,30 @@ impl Db {
         let n = |l: Option<u64>| l.and_then(|l| i64::try_from(l).ok());
         self.with(|c| {
             c.execute(
-                "INSERT INTO drafts (pr_key, path, line, body, finding, old_line, old_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![pr_key, d.path, n(d.line), d.body, d.finding, n(d.old_line), d.old_path],
+                "INSERT INTO drafts (pr_key, path, line, body, finding, old_line, old_path, side, start_line, start_side)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![pr_key, d.path, n(d.line), d.body, d.finding, n(d.old_line), d.old_path, d.side.as_str(), n(d.start_line), d.start_side.map(Side::as_str)],
             )?;
             Ok(c.last_insert_rowid())
+        })
+    }
+
+    pub fn forget_question(&self, pr_key: &str, item: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM questions WHERE pr_key = ?1 AND item = ?2", [pr_key, item]).map(drop))
+    }
+
+    /// The files marked as viewed: `{path: mark of the diff viewed}`
+    pub fn viewed(&self, pr_key: &str) -> Result<HashMap<String, String>> {
+        self.with(|c| {
+            let mut stmt = c.prepare("SELECT path, mark FROM viewed WHERE pr_key = ?1")?;
+            stmt.query_map([pr_key], |r| Ok((r.get(0)?, r.get(1)?)))?.collect()
+        })
+    }
+
+    pub fn set_viewed(&self, pr_key: &str, path: &str, mark: Option<&str>) -> Result<()> {
+        self.with(|c| match mark {
+            Some(mark) => c.execute("INSERT OR REPLACE INTO viewed (pr_key, path, mark) VALUES (?1, ?2, ?3)", params![pr_key, path, mark]).map(drop),
+            None => c.execute("DELETE FROM viewed WHERE pr_key = ?1 AND path = ?2", [pr_key, path]).map(drop),
         })
     }
 
@@ -300,6 +333,37 @@ pub struct Draft {
     pub old_line: Option<u64>,
     /// The file's path in the base version, when it was renamed
     pub old_path: Option<String>,
+    /// Which version `line` counts in: the pull request's, or the base's for a removed line
+    pub side: Side,
+    /// The first line of a range that ends at `line`
+    pub start_line: Option<u64>,
+    pub start_side: Option<Side>,
+}
+
+/// A side of the diff: the pull request's version, or the base's (removed lines)
+#[derive(Serialize, serde::Deserialize, Debug, PartialEq, Clone, Copy, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    #[default]
+    New,
+    Old,
+}
+
+impl Side {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Old => "old",
+        }
+    }
+
+    fn parse(s: Option<String>) -> Option<Self> {
+        match s.as_deref() {
+            Some("old") => Some(Self::Old),
+            Some("new") => Some(Self::New),
+            _ => None,
+        }
+    }
 }
 
 fn draft_from(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
@@ -312,6 +376,9 @@ fn draft_from(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         finding: r.get(4)?,
         old_line: n(r.get(5)?),
         old_path: r.get(6)?,
+        side: Side::parse(r.get(7)?).unwrap_or_default(),
+        start_line: n(r.get(8)?),
+        start_side: Side::parse(r.get(9)?),
     })
 }
 
@@ -335,6 +402,32 @@ fn valid_item(item: &str) -> Result<()> {
         return Err(AppError::invalid("Invalid item"));
     }
     Ok(())
+}
+
+/// Forgets the question asked about an item (its answer is hidden; Sprocket keeps the question).
+#[tauri::command]
+pub fn item_question_forget(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, item: String) -> Result<()> {
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
+    valid_item(&item)?;
+    db.forget_question(&pr_key(&connector, &repo, number), &item)
+}
+
+/// The files of the pull request you marked as viewed, with the mark of the diff you viewed. Kept here only: it
+/// doesn't change the host's own Viewed boxes.
+#[tauri::command]
+pub fn viewed_files(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<HashMap<String, String>> {
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
+    db.viewed(&pr_key(&connector, &repo, number))
+}
+
+#[tauri::command]
+pub fn set_viewed(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, path: String, mark: Option<String>) -> Result<()> {
+    let connector = crate::forge::connector_for(&db, &connector, &repo, number)?;
+    valid_item(&path)?;
+    if mark.as_deref().is_some_and(|m| m.is_empty() || m.len() > 64 || !m.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return Err(AppError::invalid("Invalid mark"));
+    }
+    db.set_viewed(&pr_key(&connector, &repo, number), &path, mark.as_deref())
 }
 
 /// The question asked about each item of the pull request: `{item: questionId}`.
@@ -440,6 +533,18 @@ mod tests {
         db.remove_draft(&key, d).unwrap();
         assert_eq!(db.drafts(&key).unwrap().len(), 1);
         db.remove_drafts(&key, &[general]).unwrap();
+        let ranged = Draft { path: Some("a.rs".into()), line: Some(9), side: Side::Old, start_line: Some(7), start_side: Some(Side::New), body: "x".into(), ..Draft::default() };
+        let rid = db.add_draft(&key, &ranged).unwrap();
+        let back = db.drafts(&key).unwrap().into_iter().find(|d| d.id == rid).unwrap();
+        assert_eq!((back.side, back.start_line, back.start_side), (Side::Old, Some(7), Some(Side::New)));
+        db.remove_drafts(&key, &[rid]).unwrap();
+
+        db.set_viewed(&key, "a.rs", Some("k3f9")).unwrap();
+        assert_eq!(db.viewed(&key).unwrap()["a.rs"], "k3f9");
+        db.set_viewed(&key, "a.rs", None).unwrap();
+        assert!(db.viewed(&key).unwrap().is_empty());
+        db.forget_question(&key, "finding:7").unwrap();
+        assert!(db.questions(&key).unwrap().is_empty());
         assert!(db.drafts(&key).unwrap().is_empty());
 
         db.remove_repo("c1", "ACME/shop").unwrap();

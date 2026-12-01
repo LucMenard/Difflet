@@ -1,6 +1,6 @@
 // Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
 // the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
-import type { Connector, Finding, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+import type { Connector, Draft, Finding, NewDraft, PrDetail, PrFile, PrSummary, Question, Run } from './api'
 
 const connectors: Connector[] = [
   { id: 'c1', kind: 'github', name: 'GitHub', web: 'https://github.com', login: 'luc' },
@@ -78,6 +78,7 @@ const detail: PrDetail = {
       id: 'T_1',
       path: 'charts/shop/values-eu.yaml',
       line: 12,
+      side: 'new',
       startLine: null,
       resolved: false,
       outdated: false,
@@ -195,7 +196,8 @@ tag: 1.5.0@sha256:<digest>
 \`\`\``
 
 const questions = new Map<string, { q: Question; started: number }>()
-const drafts: { id: number; path: string | null; line: number | null; body: string; finding: string | null; oldLine: number | null; oldPath: string | null }[] = []
+const drafts: Draft[] = []
+const viewed = new Map<string, string>()
 let nextDraft = 1
 const asked = new Map<string, string>()
 const dismissed = new Map<string, string | null>()
@@ -230,6 +232,17 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       return { ...detail, ...pr, state: 'OPEN', threads: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
     }
     case 'pr_files':
+      // A long pull request, to see that "All files" stays light
+      if (args.number === 88) {
+        return Array.from({ length: 300 }, (_, i) => ({
+          path: `clusters/tenant-${String(i).padStart(3, '0')}/values.yaml`,
+          previousPath: null,
+          status: 'modified',
+          additions: 2,
+          deletions: 1,
+          patch: ['@@ -10,4 +10,5 @@ image:', '   repository: ghcr.io/acme/shop', '-  tag: 1.4.2', '+  tag: 1.5.0', `+  tenant: t${i}`, '   resources: {}'].join('\n'),
+        }))
+      }
       return files
     case 'repos_list':
       return repos
@@ -237,6 +250,15 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       return { connector: args.connector, repo: args.repo, folder: args.folder }
     case 'item_questions':
       return Object.fromEntries(asked)
+    case 'item_question_forget':
+      asked.delete(String(args.item))
+      return null
+    case 'viewed_files':
+      return Object.fromEntries(viewed)
+    case 'set_viewed':
+      if (args.mark) viewed.set(String(args.path), String(args.mark))
+      else viewed.delete(String(args.path))
+      return null
     case 'dismissed_findings':
       return Object.fromEntries(dismissed)
     case 'dismiss_finding':
@@ -246,7 +268,7 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'drafts_list':
       return structuredClone(drafts)
     case 'draft_add': {
-      const d = { id: nextDraft++, oldLine: null, oldPath: null, ...(args.draft as { path: string | null; line: number | null; body: string; finding: string | null }) }
+      const d: Draft = { id: nextDraft++, oldLine: null, oldPath: null, side: 'new', startLine: null, startSide: null, ...(args.draft as NewDraft) }
       drafts.push(d)
       return d
     }
@@ -261,8 +283,12 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       return null
     }
     case 'review_submit': {
-      const n = drafts.length
-      drafts.splice(0)
+      const only = (args.review as { only: number[] }).only
+      const n = drafts.filter((d) => only.includes(d.id)).length
+      for (const id of only) {
+        const at = drafts.findIndex((d) => d.id === id)
+        if (at >= 0) drafts.splice(at, 1)
+      }
       return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
     }
     case 'thread_reply':

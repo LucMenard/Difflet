@@ -6,9 +6,10 @@ import { messageOf, type PrDetail, type PrFile, type PrId } from '@/lib/api'
 import { ago } from '@/lib/dates'
 import { prKey } from '@/lib/queries'
 import { openLink } from '@/lib/links'
-import { useApp } from '@/lib/store'
+import { useApp, type PrTab } from '@/lib/store'
+import { cn } from '@/lib/utils'
 import { AgentReview } from './AgentReview'
-import { FilesAndDiff } from './FilesAndDiff'
+import { FilesTab } from './FilesTab'
 import { ReviewButton } from './ReviewButton'
 import { Threads } from './Threads'
 import { YourReview } from './YourReview'
@@ -71,6 +72,8 @@ export function PrPane({ id }: { id: PrId }) {
   const { detail } = state
   const queryClient = useQueryClient()
   const explain = useApp((s) => s.explain)
+  const tab = useApp((s) => s.tab)
+  const setTab = useApp((s) => s.setTab)
 
   if (detail.isPending) return <Spinner className="m-auto mt-24 size-10" />
   if (detail.error)
@@ -88,8 +91,18 @@ export function PrPane({ id }: { id: PrId }) {
     for (const what of ['pr', 'files', 'runs']) void queryClient.invalidateQueries({ queryKey: [what, ...prKey(id)] })
   }
 
+  // What still waits on the Overview: open threads, and the agent's findings you haven't dismissed (with Sprocket)
+  const gone = state.dismissed.data ?? {}
+  const openFindings = state.connected ? (state.findings.data ?? []).filter((f) => !(String(f.id) in gone)).length : 0
+  const openItems = openFindings + pr.threads.filter((t) => !t.resolved).length
+  const tabs: { id: PrTab; label: string; badge: string | null }[] = [
+    { id: 'overview', label: 'Overview', badge: openItems > 0 ? `${openItems} open` : null },
+    { id: 'files', label: 'Files', badge: String(state.files.data?.length ?? pr.changedFiles) },
+  ]
+
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6 px-6 py-5">
+    // The Overview reads as a column; Files takes the width, for long lines and several panels
+    <div className={cn('mx-auto flex flex-col gap-5 px-6 pt-5 pb-16', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')}>
       <header className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono">
@@ -119,17 +132,47 @@ export function PrPane({ id }: { id: PrId }) {
           </div>
         </div>
         <h1 className="text-xl font-semibold">{pr.title}</h1>
-        <Fields pr={pr} files={state.files.data} />
-        {pr.warnings.length > 0 && (
-          <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-            The host didn't give everything: {pr.warnings.join('; ')}
-          </p>
-        )}
+        <div className="flex flex-wrap items-center gap-3 border-b">
+          <div role="tablist" aria-label="Review sections" className="flex gap-1">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  '-mb-px flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground',
+                  tab === t.id && 'border-foreground text-foreground',
+                )}
+              >
+                {t.label}
+                {t.badge && <span className="rounded-full bg-muted px-1.5 py-0.5 text-[0.7rem] font-medium text-muted-foreground">{t.badge}</span>}
+              </button>
+            ))}
+          </div>
+          {tab === 'files' && pr.state === 'OPEN' && (
+            <span className="ml-auto pb-1 text-xs text-muted-foreground">Click a line to comment · Shift+click to select a range</span>
+          )}
+        </div>
       </header>
-      {/* Without Sprocket, what it offers isn't there at all */}
-      {state.connected && <AgentReview state={state} pr={pr} />}
-      <Threads id={id} pr={pr} />
-      <FilesAndDiff state={state} pr={pr} />
+      {tab === 'overview' ? (
+        <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className="flex flex-col gap-5">
+          <Fields pr={pr} files={state.files.data} />
+          {pr.warnings.length > 0 && (
+            <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
+          )}
+          {/* Without Sprocket, what it offers isn't there at all */}
+          {state.connected && <AgentReview state={state} pr={pr} />}
+          <Threads id={id} pr={pr} />
+        </div>
+      ) : (
+        <div role="tabpanel" id="panel-files" aria-labelledby="tab-files">
+          <FilesTab state={state} pr={pr} />
+        </div>
+      )}
       <YourReview state={state} pr={pr} />
     </div>
   )

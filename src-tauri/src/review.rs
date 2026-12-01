@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::db::{Db, Draft, pr_key};
+use crate::db::{Db, Draft, Side, pr_key};
 use crate::error::{AppError, Result};
 use crate::forge::{Api, Cache, Connector, Kind, connector_for, token_of};
 
@@ -75,6 +75,10 @@ pub struct LineComment<'a> {
     pub old_line: Option<u64>,
     /// The file's base path, when it was renamed
     pub old_path: Option<&'a str>,
+    /// `line` counts in the base version (a removed line)
+    pub side: Side,
+    /// The first line of a range, and its side
+    pub start: Option<(u64, Side)>,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -117,6 +121,12 @@ pub struct NewDraft {
     old_line: Option<u64>,
     #[serde(default)]
     old_path: Option<String>,
+    #[serde(default)]
+    side: Side,
+    #[serde(default)]
+    start_line: Option<u64>,
+    #[serde(default)]
+    start_side: Option<Side>,
 }
 
 #[tauri::command]
@@ -147,7 +157,19 @@ pub fn draft_add(db: tauri::State<'_, Db>, connector: String, repo: String, numb
         finding: draft.finding,
         old_line: draft.old_line.filter(|l| *l > 0),
         old_path: draft.old_path,
+        side: draft.side,
+        // A range starts above its end, on the same side: hosts refuse or misplace any other
+        start_line: draft
+            .start_line
+            .filter(|start| *start > 0 && draft.start_side.unwrap_or(draft.side) == draft.side && draft.line.is_some_and(|line| *start < line)),
+        start_side: None,
     };
+    made.start_side = made.start_line.map(|_| made.side);
+    if made.line.is_none() {
+        made.side = Side::New;
+        made.start_line = None;
+        made.start_side = None;
+    }
     made.id = db.add_draft(&key, &made)?;
     Ok(made)
 }
@@ -176,7 +198,10 @@ fn review_text(body: &str, loose: &[&Draft]) -> String {
     }
     for d in loose {
         parts.push(match (&d.path, d.line) {
-            (Some(path), Some(line)) => format!("**{path}:{line}**\n\n{}", d.body),
+            (Some(path), Some(line)) => match d.start_line {
+                Some(start) => format!("**{path}:{start}–{line}**\n\n{}", d.body),
+                None => format!("**{path}:{line}**\n\n{}", d.body),
+            },
             _ => d.body.clone(),
         });
     }
@@ -192,6 +217,9 @@ pub struct Submit {
     /// The drafts whose line the diff doesn't show any more: they go in the review's text
     #[serde(default)]
     outside: Vec<i64>,
+    /// The drafts to send, the others staying drafts; all of them when not given
+    #[serde(default)]
+    only: Option<Vec<i64>>,
 }
 
 /// Sends your review: its text, every draft, and the verdict.
@@ -211,7 +239,10 @@ pub async fn review_submit(
     check_sha(&review.head_sha)?;
     let key = pr_key(&connector, &repo, number);
     let _one_at_a_time = sending.start(&key)?;
-    let drafts = db.drafts(&key)?;
+    let mut drafts = db.drafts(&key)?;
+    if let Some(only) = &review.only {
+        drafts.retain(|d| only.contains(&d.id));
+    }
     let (on_lines, loose): (Vec<&Draft>, Vec<&Draft>) =
         drafts.iter().partition(|d| d.path.is_some() && d.line.is_some() && !review.outside.contains(&d.id));
     let text = review_text(&review.body, &loose);
@@ -237,6 +268,8 @@ pub async fn review_submit(
                     body: &d.body,
                     old_line: d.old_line,
                     old_path: d.old_path.as_deref(),
+                    side: d.side,
+                    start: d.start_line.map(|l| (l, d.start_side.unwrap_or(d.side))),
                 },
             )
         })
@@ -364,6 +397,8 @@ mod tests {
         let general = Draft { id: 2, body: "Overall".into(), ..Draft::default() };
         assert_eq!(review_text("Thanks", &[&line, &general]), "Thanks\n\n---\n\n**a.rs:3**\n\nGone line\n\n---\n\nOverall");
         assert_eq!(review_text("  ", &[]), "");
+        let range = Draft { id: 3, path: Some("a.rs".into()), line: Some(9), start_line: Some(7), body: "Range".into(), ..Draft::default() };
+        assert_eq!(review_text("", &[&range]), "**a.rs:7–9**\n\nRange");
     }
 
     #[test]
