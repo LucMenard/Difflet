@@ -56,13 +56,14 @@ function Row({ pr, connector, current, onPick }: { pr: PrSummary; connector: Con
 function Footer({ connectors }: { connectors: Connector[] }) {
   const sprocket = useSprocketSession()
   const openSettings = useApp((s) => s.openSettings)
-  const sprocketState = sprocket.data ? (sprocket.data.reachable ? 'Sprocket connected' : 'Sprocket not answering') : 'Sprocket not set up'
+  // Sprocket is named only when it answers: otherwise Difflet is a pull request client and nothing more
+  const sprocketState = sprocket.data?.reachable ? 'Sprocket connected' : null
   const hosts = connectors.length === 0 ? 'No connector' : connectors.length === 1 ? `${connectors[0].login} on ${connectors[0].name}` : `${connectors.length} connectors`
   return (
     <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-sm">{hosts}</span>
-        <span className="truncate text-xs text-muted-foreground">{sprocketState}</span>
+        {sprocketState && <span className="truncate text-xs text-muted-foreground">{sprocketState}</span>}
       </span>
       <Button variant="ghost" size="icon" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
         <Settings className="size-4" />

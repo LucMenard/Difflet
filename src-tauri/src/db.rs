@@ -58,6 +58,26 @@ const MIGRATIONS: &[&str] = &[
     );
     DROP TABLE repos;
     "#,
+    // 3: your review's draft comments, kept here until you send the review: on a line of the pull request's version
+    // (or on none, for the review's text), from a finding or not
+    r#"
+    CREATE TABLE drafts (
+        id       INTEGER PRIMARY KEY,
+        pr_key   TEXT NOT NULL,
+        path     TEXT,
+        line     INTEGER,
+        body     TEXT NOT NULL,
+        finding  TEXT,
+        at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX drafts_by_pr ON drafts (pr_key);
+    "#,
+    // 4: where a draft sits in the base version too: GitLab places a comment on an unchanged line by both numbers, and
+    // on a renamed file by its old path
+    r#"
+    ALTER TABLE drafts ADD COLUMN old_line INTEGER;
+    ALTER TABLE drafts ADD COLUMN old_path TEXT;
+    "#,
 ];
 
 /// The settings the interface may read and write
@@ -184,6 +204,57 @@ impl Db {
         self.with(|c| c.execute("DELETE FROM dismissed WHERE pr_key = ?1 AND finding = ?2", [pr_key, finding]).map(drop))
     }
 
+    pub fn drafts(&self, pr_key: &str) -> Result<Vec<Draft>> {
+        self.with(|c| {
+            let mut stmt =
+                c.prepare("SELECT id, path, line, body, finding, old_line, old_path FROM drafts WHERE pr_key = ?1 ORDER BY path, line, id")?;
+            stmt.query_map([pr_key], draft_from)?.collect()
+        })
+    }
+
+    /// The draft already made from a finding, so posting it twice makes one
+    pub fn draft_of_finding(&self, pr_key: &str, finding: &str) -> Result<Option<Draft>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT id, path, line, body, finding, old_line, old_path FROM drafts WHERE pr_key = ?1 AND finding = ?2",
+                [pr_key, finding],
+                draft_from,
+            )
+            .optional()
+        })
+    }
+
+    pub fn add_draft(&self, pr_key: &str, d: &Draft) -> Result<i64> {
+        let n = |l: Option<u64>| l.and_then(|l| i64::try_from(l).ok());
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO drafts (pr_key, path, line, body, finding, old_line, old_path) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![pr_key, d.path, n(d.line), d.body, d.finding, n(d.old_line), d.old_path],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    /// Removes the drafts sent, in one go
+    pub fn remove_drafts(&self, pr_key: &str, ids: &[i64]) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for id in ids {
+                tx.execute("DELETE FROM drafts WHERE pr_key = ?1 AND id = ?2", params![pr_key, id])?;
+            }
+            tx.commit()
+        })
+    }
+
+    /// Changes a draft's text; false when it isn't one of this pull request's
+    pub fn set_draft(&self, pr_key: &str, id: i64, body: &str) -> Result<bool> {
+        self.with(|c| c.execute("UPDATE drafts SET body = ?3 WHERE pr_key = ?1 AND id = ?2", params![pr_key, id, body]).map(|n| n > 0))
+    }
+
+    pub fn remove_draft(&self, pr_key: &str, id: i64) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM drafts WHERE pr_key = ?1 AND id = ?2", params![pr_key, id]).map(drop))
+    }
+
     pub fn settings(&self) -> Result<HashMap<String, String>> {
         self.with(|c| {
             let mut stmt = c.prepare("SELECT key, value FROM settings")?;
@@ -210,6 +281,37 @@ fn connector_from(r: &rusqlite::Row) -> rusqlite::Result<Connector> {
         name: r.get(2)?,
         web: r.get(3)?,
         login: r.get(4)?,
+    })
+}
+
+/// A comment of your review, not sent yet
+#[derive(Serialize, Debug, PartialEq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Draft {
+    pub id: i64,
+    /// None, with `line`, for a draft that goes in the review's text
+    pub path: Option<String>,
+    /// A line of the pull request's version
+    pub line: Option<u64>,
+    pub body: String,
+    /// The finding it was posted from
+    pub finding: Option<String>,
+    /// The same line in the base version, when it is unchanged there
+    pub old_line: Option<u64>,
+    /// The file's path in the base version, when it was renamed
+    pub old_path: Option<String>,
+}
+
+fn draft_from(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
+    let n = |v: Option<i64>| v.and_then(|l| u64::try_from(l).ok());
+    Ok(Draft {
+        id: r.get(0)?,
+        path: r.get(1)?,
+        line: n(r.get(2)?),
+        body: r.get(3)?,
+        finding: r.get(4)?,
+        old_line: n(r.get(5)?),
+        old_path: r.get(6)?,
     })
 }
 
@@ -319,6 +421,26 @@ mod tests {
         db.set_setting("reviewWorkflow", Some("review-a-pull-request")).unwrap();
         assert!(db.set_setting("token", Some("x")).is_err());
         assert_eq!(db.settings().unwrap()["reviewWorkflow"], "review-a-pull-request");
+
+        let draft = |path: Option<&str>, line: Option<u64>, body: &str, finding: Option<&str>| Draft {
+            path: path.map(str::to_string),
+            line,
+            body: body.into(),
+            finding: finding.map(str::to_string),
+            ..Draft::default()
+        };
+        let d = db.add_draft(&key, &draft(Some("a.rs"), Some(3), "Pin it", Some("7"))).unwrap();
+        let general = db.add_draft(&key, &draft(None, None, "Overall fine", None)).unwrap();
+        assert_eq!(db.draft_of_finding(&key, "7").unwrap().map(|x| x.id), Some(d));
+        assert!(db.set_draft(&key, d, "Pin it, please").unwrap());
+        assert!(!db.set_draft("github.com/other/x#1", d, "no").unwrap());
+        let drafts = db.drafts(&key).unwrap();
+        assert_eq!(drafts.len(), 2);
+        assert_eq!(drafts.iter().find(|x| x.id == d).unwrap().body, "Pin it, please");
+        db.remove_draft(&key, d).unwrap();
+        assert_eq!(db.drafts(&key).unwrap().len(), 1);
+        db.remove_drafts(&key, &[general]).unwrap();
+        assert!(db.drafts(&key).unwrap().is_empty());
 
         db.remove_repo("c1", "ACME/shop").unwrap();
         assert_eq!(db.repos().unwrap().len(), 1);

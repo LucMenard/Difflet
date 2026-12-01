@@ -11,6 +11,7 @@ import { AgentReview } from './AgentReview'
 import { FilesAndDiff } from './FilesAndDiff'
 import { ReviewButton } from './ReviewButton'
 import { Threads } from './Threads'
+import { YourReview } from './YourReview'
 import { usePr } from './usePr'
 
 const CHECKS: Record<string, { label: string; color: string }> = {
@@ -101,10 +102,14 @@ export function PrPane({ id }: { id: PrId }) {
           {pr.draft && <span className="rounded bg-muted px-1.5 py-0.5">Draft</span>}
           {pr.state !== 'OPEN' && <span className="rounded bg-muted px-1.5 py-0.5">{pr.state === 'MERGED' ? 'Merged' : 'Closed'}</span>}
           <div className="ml-auto flex items-center gap-1">
-            <ReviewButton state={state} />
-            <Button variant="ghost" size="icon" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
-              <MessageCircleQuestion className="size-4" />
-            </Button>
+            {state.connected && (
+              <>
+                <ReviewButton state={state} />
+                <Button variant="ghost" size="icon" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
+                  <MessageCircleQuestion className="size-4" />
+                </Button>
+              </>
+            )}
             <Button variant="ghost" size="icon" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(pr.url)}>
               <ExternalLink className="size-4" />
             </Button>
@@ -121,9 +126,11 @@ export function PrPane({ id }: { id: PrId }) {
           </p>
         )}
       </header>
-      <AgentReview state={state} pr={pr} />
-      <Threads pr={pr} />
+      {/* Without Sprocket, what it offers isn't there at all */}
+      {state.connected && <AgentReview state={state} pr={pr} />}
+      <Threads id={id} pr={pr} />
       <FilesAndDiff state={state} pr={pr} />
+      <YourReview state={state} pr={pr} />
     </div>
   )
 }

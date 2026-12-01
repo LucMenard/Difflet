@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
 use crate::forge::{Api, Kind, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo};
+use crate::review::{LineComment, Verdict};
 
 /// Pages of 100 files read at most (GitHub lists 3000 files at most)
 const MAX_FILE_PAGES: usize = 30;
@@ -213,6 +214,33 @@ pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> 
         return detail_from(&api.connector.id, repo, &data, more);
     }
     detail_from(&api.connector.id, repo, &data, errors)
+}
+
+/// Sends a review in one call: its text, its comments on lines of the pull request's version, and the verdict.
+pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verdict: Verdict, text: &str, comments: &[&LineComment<'_>]) -> Result<Option<String>> {
+    let event = match verdict {
+        Verdict::Comment => "COMMENT",
+        Verdict::RequestChanges => "REQUEST_CHANGES",
+        Verdict::Approve => "APPROVE",
+    };
+    let comments: Vec<Value> = comments.iter().map(|c| json!({ "path": c.path, "line": c.line, "side": "RIGHT", "body": c.body })).collect();
+    let mut body = json!({ "commit_id": head_sha, "event": event, "comments": comments });
+    if !text.is_empty() {
+        body["body"] = json!(text);
+    }
+    let url = format!("{}/repos/{repo}/pulls/{number}/reviews", api.connector.api());
+    let answer = api.send(Method::POST, &url, Some(&body)).await?.body;
+    Ok(answer["html_url"].as_str().map(str::to_string))
+}
+
+/// Answers a review thread (REST answers a comment, not a thread: GraphQL does)
+pub async fn reply(api: &Api<'_>, thread: &str, body: &str) -> Result<()> {
+    let query = "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }";
+    let (data, errors) = graphql(api, query, json!({ "thread": thread, "body": body })).await?;
+    if data["addPullRequestReviewThreadReply"]["comment"]["id"].is_null() {
+        return Err(error(if errors.is_empty() { "GitHub didn't take the reply".to_string() } else { format!("GitHub: {}", errors.join("; ")) }));
+    }
+    Ok(())
 }
 
 fn files_from(page: &Value) -> Vec<PrFile> {

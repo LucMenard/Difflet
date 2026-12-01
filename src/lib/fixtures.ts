@@ -195,6 +195,8 @@ tag: 1.5.0@sha256:<digest>
 \`\`\``
 
 const questions = new Map<string, { q: Question; started: number }>()
+const drafts: { id: number; path: string | null; line: number | null; body: string; finding: string | null; oldLine: number | null; oldPath: string | null }[] = []
+let nextDraft = 1
 const asked = new Map<string, string>()
 const dismissed = new Map<string, string | null>()
 const repos = [{ connector: 'c1', repo: 'acme/shop', folder: 'C:\\src\\shop' }]
@@ -240,6 +242,30 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'dismiss_finding':
       if (args.undo) dismissed.delete(String(args.finding))
       else dismissed.set(String(args.finding), (args.reason as string | null) ?? null)
+      return null
+    case 'drafts_list':
+      return structuredClone(drafts)
+    case 'draft_add': {
+      const d = { id: nextDraft++, oldLine: null, oldPath: null, ...(args.draft as { path: string | null; line: number | null; body: string; finding: string | null }) }
+      drafts.push(d)
+      return d
+    }
+    case 'draft_update': {
+      const d = drafts.find((x) => x.id === args.id)
+      if (d) d.body = String(args.body)
+      return null
+    }
+    case 'draft_remove': {
+      const at = drafts.findIndex((x) => x.id === args.id)
+      if (at >= 0) drafts.splice(at, 1)
+      return null
+    }
+    case 'review_submit': {
+      const n = drafts.length
+      drafts.splice(0)
+      return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
+    }
+    case 'thread_reply':
       return null
     case 'settings':
       return { reviewWorkflow: 'review-a-pull-request' }

@@ -4,6 +4,7 @@ import { PrList } from '@/features/list/PrList'
 import { PrPane } from '@/features/pr/PrPane'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { itemKey } from '@/lib/items'
+import { useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 
 function Empty() {
@@ -18,6 +19,8 @@ export default function App() {
   const picked = useApp((s) => s.picked)
   const explaining = useApp((s) => s.explaining)
   const settingsOpen = useApp((s) => s.settingsOpen)
+  // Explanations come from Sprocket: without it the panel isn't there
+  const sprocketReady = useSprocketReady()
 
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
@@ -29,7 +32,7 @@ export default function App() {
         <main className="min-w-0 flex-1 overflow-y-auto">
           {picked ? <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} /> : <Empty />}
         </main>
-        {picked && explaining && (
+        {picked && explaining && sprocketReady && (
           // A new item starts the panel afresh
           <ExplainPanel key={`${picked.connector}/${picked.repo}#${picked.number} ${itemKey(explaining)}`} id={picked} item={explaining} />
         )}

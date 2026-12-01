@@ -4,8 +4,8 @@ import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type Finding, type Job, type PrDetail, type Run, type Severity } from '@/lib/api'
-import { showsLine } from '@/lib/diff'
-import { prKey } from '@/lib/queries'
+import { oldLineOf, showsLine } from '@/lib/diff'
+import { prKey, useDrafts } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { showInDiff, where } from './places'
@@ -67,6 +67,8 @@ function FindingCard({
   outdated,
   dismissedReason,
   onExplain,
+  onPost,
+  drafted,
   onDismiss,
   onRestore,
   onShow,
@@ -75,11 +77,14 @@ function FindingCard({
   outdated: boolean
   dismissedReason?: string | null
   onExplain: () => void
+  onPost: (withSuggestion: boolean) => void
+  drafted: boolean
   onDismiss: (reason: string | null) => void
   onRestore: () => void
   onShow: (() => void) | null
 }) {
   const [asking, setAsking] = useState(false)
+  const [withSuggestion, setWithSuggestion] = useState(false)
   const [reason, setReason] = useState('')
   const dismissed = dismissedReason !== undefined
   return (
@@ -91,6 +96,17 @@ function FindingCard({
           <Button size="xs" variant="outline" onClick={onExplain}>
             Explain
           </Button>
+          {!dismissed && (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={drafted || outdated}
+              title={drafted ? 'In your review' : outdated ? 'Outdated: the line it was about changed' : 'Add it to your review as a comment'}
+              onClick={() => onPost(withSuggestion)}
+            >
+              {drafted ? 'In your review' : 'Post'}
+            </Button>
+          )}
           {dismissed ? (
             <Button size="xs" variant="ghost" onClick={onRestore}>
               Restore
@@ -117,7 +133,13 @@ function FindingCard({
       {!dismissed && <Markdown text={finding.body} className="text-muted-foreground" />}
       {!dismissed && finding.suggestion && (
         <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted-foreground">Suggested change (from the agent: check it before using it)</span>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            Suggested change (from the agent: check it before using it)
+            <label className="ml-auto flex items-center gap-1.5">
+              <input type="checkbox" checked={withSuggestion} onChange={(e) => setWithSuggestion(e.target.checked)} />
+              Include it when posting
+            </label>
+          </span>
           <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">{finding.suggestion}</pre>
         </div>
       )}
@@ -160,6 +182,27 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
     mutationFn: ({ id, reason, undo }: { id: number; reason: string | null; undo: boolean }) =>
       api.dismissFinding(state.id, String(id), reason, undo),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['dismissed', ...prKey(state.id)] }),
+  })
+  const drafts = useDrafts(state.id)
+  const draftedFindings = new Set((drafts.data ?? []).map((d) => d.finding).filter((f): f is string => !!f))
+  const post = useMutation({
+    mutationFn: ({ finding, withSuggestion }: { finding: Finding; withSuggestion: boolean }) => {
+      // A fence longer than any run of backticks in the suggestion, so it can't close the block early
+      const fence = '`'.repeat(Math.max(3, ...[...(finding.suggestion ?? '').matchAll(/`+/g)].map((m) => m[0].length + 1)))
+      const suggestion = withSuggestion && finding.suggestion ? `\n\nSuggested change:\n\n${fence}\n${finding.suggestion}\n${fence}` : ''
+      const onLine = finding.file && finding.line
+      const line = finding.endLine ?? finding.line
+      const rows = finding.file ? diffs.get(finding.file) : undefined
+      return api.draftAdd(state.id, {
+        path: onLine ? finding.file : null,
+        line: onLine ? line : null,
+        oldLine: onLine && rows && line ? oldLineOf(rows, line) : null,
+        oldPath: (finding.file && state.files.data?.find((x) => x.path === finding.file)?.previousPath) ?? null,
+        body: `**${finding.title}**\n\n${finding.body}${suggestion}`,
+        finding: String(finding.id),
+      })
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['drafts', ...prKey(state.id)] }),
   })
   const stop = useMutation({
     mutationFn: (run: Run) => api.cancelRun(run.id, login),
@@ -220,6 +263,8 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
                   outdated={outdated}
                   dismissedReason={String(f.id) in gone ? gone[String(f.id)] : undefined}
                   onExplain={() => explain({ kind: 'finding', finding: f })}
+                  onPost={(withSuggestion) => post.mutate({ finding: f, withSuggestion })}
+                  drafted={draftedFindings.has(String(f.id)) || (post.isPending && post.variables?.finding.id === f.id)}
                   onDismiss={(reason) => dismiss.mutate({ id: f.id, reason, undo: false })}
                   onRestore={() => dismiss.mutate({ id: f.id, reason: null, undo: true })}
                   onShow={f.file && rows ? () => showInDiff(f.file!, f.line) : null}

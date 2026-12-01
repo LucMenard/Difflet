@@ -6,6 +6,7 @@ mod error;
 mod forge;
 mod github;
 mod gitlab;
+mod review;
 mod sprocket;
 
 use tauri::Manager;
@@ -40,6 +41,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(forge::build_http_client())
         .manage(forge::Cache::default())
+        .manage(review::Sending::default())
         .manage(sprocket::SprocketHttp::new())
         .invoke_handler(tauri::generate_handler![
             forge::connectors_list,
@@ -49,6 +51,12 @@ pub fn run() {
             forge::pr_list,
             forge::pr_detail,
             forge::pr_files,
+            review::drafts_list,
+            review::draft_add,
+            review::draft_update,
+            review::draft_remove,
+            review::review_submit,
+            review::thread_reply,
             checkout::repos_list,
             checkout::repo_link,
             checkout::repo_unlink,

@@ -43,6 +43,12 @@ export function showsLine(rows: DiffRow[], line: number): boolean {
   return rows.some((r) => r.new === line)
 }
 
+/** The base version's number of `line` (of the pull request's version) when the line is unchanged; null otherwise */
+export function oldLineOf(rows: DiffRow[], line: number): number | null {
+  const row = rows.find((r) => r.new === line)
+  return row?.kind === 'ctx' ? row.old : null
+}
+
 /** The diff's lines around `line` (of the pull request's version), as a short excerpt for an agent's context */
 export function excerpt(rows: DiffRow[], line: number, around = 6): string | null {
   const at = rows.findIndex((r) => r.new === line)

@@ -119,6 +119,33 @@ export interface PrFile {
   patch: string | null
 }
 
+/** A comment of your review, not sent yet: on a line of the pull request's version, or on none */
+export interface Draft {
+  id: number
+  path: string | null
+  line: number | null
+  body: string
+  /** The finding it was posted from */
+  finding: string | null
+  /** The same line in the base version, for an unchanged line */
+  oldLine: number | null
+  /** The file's base path, when it was renamed */
+  oldPath: string | null
+}
+
+/** What went: on GitLab a send can stop halfway, and what went is not sent again */
+export interface Sent {
+  comments: number
+  textSent: boolean
+  verdictSent: boolean
+  url: string | null
+  failed: string | null
+}
+
+export type NewDraft = Pick<Draft, 'path' | 'line' | 'body' | 'finding'> & Partial<Pick<Draft, 'oldLine' | 'oldPath'>>
+
+export type Verdict = 'comment' | 'requestChanges' | 'approve'
+
 export interface RepoFolder {
   connector: string
   repo: string
@@ -245,6 +272,14 @@ export const api = {
   prList: (tab: ListTab) => call<ListPart[]>('pr_list', { tab }),
   prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
   prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
+
+  drafts: (id: PrId) => call<Draft[]>('drafts_list', { ...id }),
+  draftAdd: (id: PrId, draft: NewDraft) => call<Draft>('draft_add', { ...id, draft }),
+  draftUpdate: (id: PrId, draftId: number, body: string) => call<void>('draft_update', { ...id, id: draftId, body }),
+  draftRemove: (id: PrId, draftId: number) => call<void>('draft_remove', { ...id, id: draftId }),
+  reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[] }) =>
+    call<Sent>('review_submit', { ...id, review }),
+  threadReply: (id: PrId, thread: string, body: string) => call<void>('thread_reply', { ...id, thread, body }),
 
   reposList: () => call<RepoFolder[]>('repos_list'),
   repoLink: (connector: string, repo: string, folder: string) => call<RepoFolder>('repo_link', { connector, repo, folder }),

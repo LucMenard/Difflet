@@ -67,7 +67,8 @@ function TokenHelp({ provider, web }: { provider: Provider; web: string | null }
       )}
       {(provider === 'gitlab' || provider === 'gitlab-self') && (
         <>
-          A personal access token with the <strong>read_api</strong> scope.
+          A personal access token with the <strong>api</strong> scope, to post your reviews; <strong>read_api</strong> is
+          enough to read only.
         </>
       )}{' '}
       Clones are fetched with your own git credentials, not this token.{' '}
