@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Resizer } from '@/components/Resizer'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { dragSource } from '@/features/drag/source'
 import { api, messageOf, type PrDetail, type PrFile } from '@/lib/api'
 import { markOf } from '@/lib/diff'
+import { dragKey, type Dragged } from '@/lib/drag'
 import { useLayout } from '@/lib/layout'
 import { prKey, useConnectors, useDrafts, useItemQuestions, useViewed } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -154,6 +156,23 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: viewedKey }),
   })
 
+  // A file dragged from the list: explain it, or mark it viewed, as the buttons of its diff do
+  const dragged = useApp((s) => (s.drag ? dragKey(s.drag) : null))
+  const fileDrag = (f: PrFile): Dragged => ({
+    kind: 'item',
+    key: `file:${f.path}`,
+    title: f.path,
+    subtitle: 'One file of the pull request',
+    targets: [
+      ...(ready
+        ? [{ id: 'explain', group: 'Sprocket agents', name: 'Explain this file', help: 'What changed in it and why it matters', tone: 'agents' as const, run: () => explain({ kind: 'file', path: f.path }) }]
+        : []),
+      isViewed(f)
+        ? { id: 'viewed', group: 'Files', name: 'Mark as not viewed', help: 'Its diff unfolds again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: false }) }
+        : { id: 'viewed', group: 'Files', name: 'Mark as viewed', help: 'Kept in Difflet; a file that changes is to view again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: true }) },
+    ],
+  })
+
   const totalLines = useMemo(() => list.reduce((n, f) => n + (diffs.get(f.path)?.length ?? 0), 0), [list, diffs])
   const heavy = list.length > MANY_FILES || totalLines > MANY_LINES
   const isCollapsed = (f: PrFile) => collapsed[f.path] ?? (isViewed(f) || heavy || (diffs.get(f.path)?.length ?? 0) > LONG_DIFF)
@@ -264,7 +283,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
             className="sticky top-0 max-h-[calc(100cqh-2.5rem)] shrink-0 overflow-y-auto rounded-lg border p-1"
           >
             {list.map((f) => (
-              <li key={f.path}>
+              <li key={f.path} {...dragSource(() => fileDrag(f), f.path)} className={cn(dragged === `file:${f.path}` && 'opacity-45')}>
                 <button
                   type="button"
                   aria-current={f.path === path ? 'true' : undefined}

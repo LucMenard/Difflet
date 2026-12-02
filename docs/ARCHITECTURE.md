@@ -19,8 +19,8 @@ Reviewer: dragging a finding* (<https://claude.ai/artifact/S7Nf5NYeo2puioSakzyoj
 first and how.
 
 **Status:** built so far: connectors (GitHub, GitHub Enterprise, GitLab), the list, the pull request pane with its
-Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette. Not
-built: Fix, drag and drop, automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
+Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette, drag
+and drop. Not built: Fix, automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
 made-up data.
 
 ## Decisions (2026-11-30)
@@ -150,17 +150,30 @@ The screens follow the canvas:
    panel resize by dragging their edge or with the arrow keys; the widths are kept in the window's storage.
 5. **The command palette** (Ctrl K): the pull requests of the lists, and actions on the open one (review workflows,
    explain, submit, tabs, open in the browser).
-6. **Drag and drop** (not built yet): dragging a PR, an item or a file shows the canvas's overlay of targets. The
-   first version keeps only the targets it can do:
+6. **Drag and drop**: dragging a PR's row, or the grip of a finding or a thread, or a file's row, shows the canvas's
+   overlay of targets (`features/drag`). It keeps only the targets Difflet can do:
 
-   | Dragged | Targets in the first slice | Later |
+   | Dragged | Targets | Later |
    | --- | --- | --- |
-   | A PR | The review workflows Sprocket offers for PRs, *Approve*, *Request changes* | *Request a reviewer*, *Link to Jira ticket* |
-   | A finding | *Explain it*, *Post as review comment*, *Dismiss* | *Ask Builder to fix*, *Find it elsewhere*, *Create Jira ticket* |
-   | A thread | *Explain it*, *Reply* | *Fix it* |
-   | A file | *Explain this file*, *Review only this file*, *Mark as viewed* | *Write tests for it*, *Ask the code owner* |
+   | A PR | The review workflows Sprocket offers for PRs, *Explain*, *Comment…*, *Approve…*, *Request changes…*, *Open in the browser* | *Request a reviewer*, *Link to Jira ticket* |
+   | A finding | *Explain it*, *Add to your review*, *Show in the diff*, *Dismiss* (or *Restore*) | *Ask Builder to fix*, *Find it elsewhere*, *Create Jira ticket* |
+   | A thread | *Explain it*, *Reply*, *Open in the browser* | *Fix it* |
+   | A file | *Explain this file*, *Mark as viewed* (or not viewed) | *Review only this file*, *Write tests for it*, *Ask the code owner* |
 
    Every action is also a button or a menu entry. Dragging is a shortcut, never the only way.
+
+   - A drop never posts: the decisions open the submit dialog, *Reply* opens its box, a finding goes to your drafts.
+   - The targets of a finding, a thread or a file are made where it is picked up, from the handlers of its buttons,
+     so a drop does what the button does (a target that can't be used is shown dimmed, with the reason). A PR's are
+     worked out while it is dragged: the workflows are asked from Sprocket then.
+   - A PR dropped on a workflow opens it and leaves a request that its *Review with Sprocket* button takes once,
+     after asking Sprocket at that moment whether a review is running (the runs are otherwise read again every
+     minute): it starts under the same rules as a click, says why when it doesn't, and is forgotten after 20 seconds
+     or when another PR is picked.
+   - What Sprocket offers is absent from the overlay when Sprocket is away.
+   - The page changes right after `dragstart`, not in it (Chromium would cancel the drag), and the overlay shows
+     after 150 ms, so a slip of the mouse on a click shows nothing. It closes on the source's `dragend`, and on the
+     window's, on Esc or on a press, should the source be gone by then.
 7. **Settings**: connectors, Sprocket sign-in, repository mapping, the default review workflow.
 
 ## How the first slice works

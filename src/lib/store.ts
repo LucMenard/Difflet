@@ -2,7 +2,14 @@
 import { create } from 'zustand'
 import type { PrId, Verdict } from './api'
 import type { Side } from './diff'
+import { keyOf, type Dragged } from './drag'
 import type { Item } from './items'
+
+/**
+ * How long a review asked by a drop stays good: the time for the pull request to load. Past it the drop is forgotten,
+ * so a pull request that loads late (its host was slow, Sprocket came back) never starts a review on its own.
+ */
+const REVIEW_REQUEST_MS = 20_000
 
 export type Picked = PrId
 export type PrTab = 'overview' | 'files'
@@ -23,6 +30,10 @@ interface AppState {
   /** The submit dialog, open on this verdict */
   submitting: Verdict | null
   paletteOpen: boolean
+  /** What is being dragged, while the drop overlay shows */
+  drag: Dragged | null
+  /** A review asked by dropping a pull request on a workflow: the review button of that pull request takes it */
+  reviewRequest: { key: string; workflow: string; at: number } | null
   settingsOpen: boolean
   settingsSection: 'accounts' | 'repositories' | 'reviews' | 'appearance'
   pick: (picked: Picked) => void
@@ -34,27 +45,44 @@ interface AppState {
   explain: (item: Item | null) => void
   openSubmit: (verdict: Verdict | null) => void
   setPalette: (open: boolean) => void
+  startDrag: (dragged: Dragged) => void
+  endDrag: () => void
+  requestReview: (id: PrId, workflow: string) => void
+  /** The workflow asked for this pull request, if any: given once, so the review starts once */
+  takeReview: (id: PrId) => string | null
   openSettings: (section?: AppState['settingsSection']) => void
   closeSettings: () => void
 }
 
-export const useApp = create<AppState>((set) => ({
+export const useApp = create<AppState>((set, get) => ({
   picked: null,
   tab: 'overview',
   focus: null,
   explaining: null,
   submitting: null,
   paletteOpen: false,
+  drag: null,
+  reviewRequest: null,
   settingsOpen: false,
   settingsSection: 'accounts',
-  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null }),
-  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null }),
+  // A review asked for another pull request is forgotten: it must not start when you come back to it
+  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null, reviewRequest: null }),
+  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null, reviewRequest: null }),
   setTab: (tab) => set({ tab }),
   showInDiff: (path, line, side = 'new') => set({ tab: 'files', focus: { path, line, side } }),
   clearFocus: () => set({ focus: null }),
   explain: (explaining) => set({ explaining }),
   openSubmit: (submitting) => set({ submitting }),
   setPalette: (paletteOpen) => set({ paletteOpen }),
+  startDrag: (drag) => set({ drag }),
+  endDrag: () => set((s) => (s.drag ? { drag: null } : s)),
+  requestReview: (id, workflow) => set({ reviewRequest: { key: keyOf(id), workflow, at: Date.now() } }),
+  takeReview: (id) => {
+    const request = get().reviewRequest
+    if (!request || request.key !== keyOf(id)) return null
+    set({ reviewRequest: null })
+    return Date.now() - request.at <= REVIEW_REQUEST_MS ? request.workflow : null
+  },
   openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection, paletteOpen: false })),
   closeSettings: () => set({ settingsOpen: false }),
 }))
