@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::checkout::{Checkout, checkout_for};
 use crate::db::{Db, pr_key};
 use crate::error::{AppError, Result};
-use crate::github::check_pr;
+use crate::forge::{Connector, connector_for};
 
 const KEYRING_SERVICE: &str = "com.difflet.app";
 const KEYRING_USER: &str = "sprocket";
@@ -47,7 +47,7 @@ impl std::ops::Deref for SprocketHttp {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-struct Connection {
+pub(crate) struct Connection {
     address: String,
     token: String,
 }
@@ -85,7 +85,7 @@ fn load() -> Result<Option<Connection>> {
     }
 }
 
-fn connection() -> Result<Connection> {
+pub(crate) fn connection() -> Result<Connection> {
     load()?.ok_or_else(|| AppError::new("sprocketAuth", "Not signed in to Sprocket: see Settings › Accounts"))
 }
 
@@ -118,7 +118,7 @@ fn local_token() -> Option<String> {
     Entry::new(SPROCKET_SERVICE, SPROCKET_USER).ok()?.get_password().ok()
 }
 
-async fn send(http: &reqwest::Client, conn: &Connection, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+pub(crate) async fn send(http: &reqwest::Client, conn: &Connection, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
     let mut request = http.request(method, format!("{}{path}", conn.address)).bearer_auth(&conn.token);
     if let Some(body) = body {
         request = request.json(&body);
@@ -213,10 +213,24 @@ fn query_value(value: &str) -> Result<String> {
 
 /// The pull request's runs, newest first, as Sprocket describes them (lists carry `findingCount`, not the findings).
 #[tauri::command]
-pub async fn sprocket_runs(http: tauri::State<'_, SprocketHttp>, repo: String, number: u64) -> Result<Value> {
-    check_pr(&repo, number)?;
-    let path = format!("/v1/runs?pr={}", query_value(&pr_key(&repo, number))?);
+pub async fn sprocket_runs(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<Value> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    let path = format!("/v1/runs?pr={}", query_value(&sprocket_key(&connector, &repo, number))?);
     send(&http, &connection()?, Method::GET, &path, None).await
+}
+
+/// Whether a run is going on the pull request (a review or a fix, working or waiting for an approval), as Sprocket says
+/// now: what the interface read a moment ago doesn't count. Any state that isn't known to be an end counts as going.
+pub(crate) async fn run_going(http: &reqwest::Client, connector: &Connector, repo: &str, number: u64) -> Result<bool> {
+    let path = format!("/v1/runs?pr={}", query_value(&sprocket_key(connector, repo, number))?);
+    let runs = send(http, &connection()?, Method::GET, &path, None).await?;
+    let list = runs.as_array().ok_or_else(|| error("Sprocket's list of runs can't be read"))?;
+    Ok(list.iter().any(|run| !run_ended(run["state"].as_str())))
+}
+
+/// The states in which Sprocket leaves a run that has ended
+fn run_ended(state: Option<&str>) -> bool {
+    matches!(state, Some("passed" | "failed" | "cancelled" | "interrupted"))
 }
 
 /// Sprocket's ids: hexadecimal
@@ -254,19 +268,20 @@ pub async fn sprocket_show_run(http: tauri::State<'_, SprocketHttp>, run_id: Str
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
-    repo: String,
-    number: u64,
-    title: String,
-    head_sha: String,
-    base_ref: String,
+    pub(crate) connector: String,
+    pub(crate) repo: String,
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) head_sha: String,
+    pub(crate) base_ref: String,
 }
 
 /// Characters that hide or reorder text, which Sprocket refuses in a title: replaced by a space.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
-fn clean_title(title: &str) -> String {
+pub(crate) fn clean_title(title: &str) -> String {
     let plain: String = title.chars().map(|c| if hidden(c) { ' ' } else { c }).collect();
     let words: Vec<&str> = plain.split_whitespace().collect();
     let joined = words.join(" ");
@@ -274,27 +289,45 @@ fn clean_title(title: &str) -> String {
     if short.is_empty() { "(no title)".into() } else { short }
 }
 
+/// How Sprocket finds a pull request's runs: `owner/name#412` on github.com, as before connectors; `<host>/<path>#412`
+/// on any other host, so the same path on two hosts can't be taken for one another. In lower case.
+pub fn sprocket_key(connector: &Connector, repo: &str, number: u64) -> String {
+    if connector.is_github_com() {
+        format!("{}#{number}", repo.to_ascii_lowercase())
+    } else {
+        format!("{}/{}#{number}", connector.authority(), repo.to_ascii_lowercase())
+    }
+}
+
 impl PullRequest {
-    /// As Sprocket takes it, at the commit the checkout is at
-    fn json(&self, checkout: &Checkout) -> Result<Value> {
-        check_pr(&self.repo, self.number)?;
-        Ok(json!({
+    /// As Sprocket takes it, at the commit the checkout is at. On github.com it is what Sprocket always took; elsewhere
+    /// it also says the host and the kind (GitHub or GitLab), which an older Sprocket refuses rather than misreads.
+    pub(crate) fn json(&self, connector: &Connector, checkout: &Checkout) -> Result<Value> {
+        let mut v = json!({
             "repo": self.repo,
             "number": self.number,
             "title": clean_title(&self.title),
-            "url": format!("https://github.com/{}/pull/{}", self.repo, self.number),
+            "url": connector.pr_url(&self.repo, self.number),
             "headSha": checkout.head_sha,
             "baseRef": self.base_ref,
-        }))
+        });
+        if !connector.is_github_com() {
+            v["host"] = json!(connector.authority());
+            v["kind"] = json!(connector.kind.as_str());
+        }
+        Ok(v)
     }
 
-    async fn checkout(&self, db: &Db, busy: bool) -> Result<Checkout> {
-        checkout_for(db, &self.repo, self.number, &self.head_sha, &self.base_ref, busy).await
+    /// Its connector, and its checkout made or moved
+    pub(crate) async fn checkout(&self, db: &Db, busy: bool) -> Result<(Connector, Checkout)> {
+        let connector = connector_for(db, &self.connector, &self.repo, self.number)?;
+        let checkout = checkout_for(db, &connector, &self.repo, self.number, &self.head_sha, &self.base_ref, busy).await?;
+        Ok((connector, checkout))
     }
 }
 
 /// A workflow's or an agent type's id: what Sprocket names its files with
-fn valid_name(name: &str, what: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str, what: &str) -> Result<()> {
     if name.is_empty() || name.len() > 100 || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
         return Err(AppError::invalid(format!("Invalid {what}")));
     }
@@ -313,13 +346,27 @@ pub struct StartReview {
 
 /// Makes or moves the pull request's checkout, then starts a review workflow on it.
 #[tauri::command]
-pub async fn sprocket_start_review(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'_, Db>, review: StartReview) -> Result<Value> {
+pub async fn sprocket_start_review(
+    http: tauri::State<'_, SprocketHttp>,
+    db: tauri::State<'_, Db>,
+    working: tauri::State<'_, crate::fix::Working>,
+    review: StartReview,
+) -> Result<Value> {
     valid_name(&review.workflow, "workflow")?;
     let conn = connection()?;
-    let checkout = review.pull_request.checkout(&db, review.busy).await?;
+    // A fix that wasn't pushed or discarded is in the checkout: a review would read it as the pull request's code.
+    // Looked at and started in one step, so a fix can't start in between
+    let pr = &review.pull_request;
+    let waiting = connector_for(&db, &pr.connector, &pr.repo, pr.number)?;
+    let key = pr_key(&waiting, &pr.repo, pr.number);
+    let _one_at_a_time = working.claim(&key)?;
+    if db.fix(&key)?.is_some() {
+        return Err(AppError::new("fixPending", "A fix is going or waiting on this pull request: push or discard it first"));
+    }
+    let (connector, checkout) = review.pull_request.checkout(&db, review.busy).await?;
     let body = json!({
         "workflow": review.workflow,
-        "pullRequest": review.pull_request.json(&checkout)?,
+        "pullRequest": review.pull_request.json(&connector, &checkout)?,
         "folder": checkout.folder,
         "startedBy": format!("Difflet: {}", review.started_by.trim()),
     });
@@ -365,7 +412,7 @@ pub async fn sprocket_ask(http: tauri::State<'_, SprocketHttp>, db: tauri::State
     valid_name(&ask.agent_type, "agent type")?;
     let conn = connection()?;
     // A question never moves the checkout: another agent may be reading it. It is made when there is none yet.
-    let checkout = ask.pull_request.checkout(&db, true).await?;
+    let (connector, checkout) = ask.pull_request.checkout(&db, true).await?;
     let mut context = ask.context.clone();
     if checkout.stale {
         context = format!(
@@ -378,13 +425,13 @@ pub async fn sprocket_ask(http: tauri::State<'_, SprocketHttp>, db: tauri::State
         "folder": checkout.folder,
         "context": clip(&context, MAX_CONTEXT),
         "question": question,
-        "pullRequest": ask.pull_request.json(&checkout)?,
+        "pullRequest": ask.pull_request.json(&connector, &checkout)?,
         "fromJob": ask.from_job,
         "askedBy": format!("Difflet: {}", ask.asked_by.trim()),
     });
     let view = send(&http, &conn, Method::POST, "/v1/questions", Some(body)).await?;
     let id = view["id"].as_str().ok_or_else(|| error("Sprocket didn't say which question it is"))?;
-    db.set_question(&pr_key(&ask.pull_request.repo, ask.pull_request.number), &ask.item, id)?;
+    db.set_question(&pr_key(&connector, &ask.pull_request.repo, ask.pull_request.number), &ask.item, id)?;
     Ok(view)
 }
 
@@ -415,6 +462,7 @@ pub async fn sprocket_cancel_question(http: tauri::State<'_, SprocketHttp>, id: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::Kind;
 
     #[test]
     fn accepts_this_computer_over_http_and_anything_else_over_https() {
@@ -430,6 +478,7 @@ mod tests {
     #[test]
     fn sends_the_pull_request_as_sprocket_checks_it() {
         let pr = PullRequest {
+            connector: "c1".into(),
             repo: "Acme/Shop".into(),
             number: 412,
             title: "Pin\u{202E} the\ndigest\u{200B}".into(),
@@ -437,13 +486,28 @@ mod tests {
             base_ref: "main".into(),
         };
         let at = Checkout { folder: "C:\\x".into(), head_sha: "b".repeat(40), stale: true };
-        let v = pr.json(&at).unwrap();
+        let github = Connector { id: "c1".into(), kind: Kind::Github, name: "GitHub".into(), web: "https://github.com".into(), login: "luc".into() };
+        let v = pr.json(&github, &at).unwrap();
         assert_eq!(v["title"], "Pin the digest");
         assert_eq!(v["url"], "https://github.com/Acme/Shop/pull/412");
         // The commit the agents read
         assert_eq!(v["headSha"], "b".repeat(40));
-        assert_eq!(query_value(&pr_key(&pr.repo, pr.number)).unwrap(), "acme%2Fshop%23412");
+        // As an older Sprocket takes it: no host, no kind
+        assert!(v.get("host").is_none() && v.get("kind").is_none());
+        assert_eq!(query_value(&sprocket_key(&github, &pr.repo, pr.number)).unwrap(), "acme%2Fshop%23412");
 
+        let lab = Connector { id: "c2".into(), kind: Kind::Gitlab, name: "Work".into(), web: "https://git.acme.net/gitlab".into(), login: "luc".into() };
+        let mr = PullRequest { connector: "c2".into(), repo: "Team/Infra/Charts".into(), number: 12, title: "Bump".into(), head_sha: "a".repeat(40), base_ref: "main".into() };
+        let v = mr.json(&lab, &at).unwrap();
+        assert_eq!(v["url"], "https://git.acme.net/gitlab/Team/Infra/Charts/-/merge_requests/12");
+        assert_eq!((v["host"].as_str(), v["kind"].as_str()), (Some("git.acme.net"), Some("gitlab")));
+        assert_eq!(sprocket_key(&lab, &mr.repo, 12), "git.acme.net/team/infra/charts#12");
+        let port = Connector { web: "https://gitlab.acme.net:8443".into(), ..lab };
+        assert_eq!(sprocket_key(&port, "a/b", 3), "gitlab.acme.net:8443/a/b#3");
+
+        // Only a state known to be an end is one: a run in a state this app has never heard of is still going
+        assert!(["passed", "failed", "cancelled", "interrupted"].iter().all(|s| run_ended(Some(s))));
+        assert!(![Some("running"), Some("waiting"), Some("queued"), Some("paused"), None].iter().any(|s| run_ended(*s)));
         assert!(valid_name("review-a-pull-request", "workflow").is_ok());
         assert!(valid_name("../x", "workflow").is_err());
         assert_eq!(clean_title(" \u{0007} "), "(no title)");

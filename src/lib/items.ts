@@ -5,7 +5,7 @@ export type Item =
   | { kind: 'finding'; finding: Finding }
   | { kind: 'thread'; thread: Thread }
   | { kind: 'file'; path: string }
-  | { kind: 'line'; path: string; line: number }
+  | { kind: 'line'; path: string; line: number; startLine?: number }
   | { kind: 'pr' }
 
 /** How a question is found again for its item: `finding:12`, `thread:<id>`, `file:<path>`, `line:<path>:<n>`, `pr` */
@@ -83,7 +83,11 @@ export function buildContext(pr: PrDetail, item: Item, excerpt: string | null): 
       parts.push(`The question is about the file ${item.path} as this pull request changes it.`)
       break
     case 'line':
-      parts.push(`The question is about ${item.path}, line ${item.line}, in this pull request's version.`)
+      parts.push(
+        item.startLine && item.startLine !== item.line
+          ? `The question is about ${item.path}, lines ${item.startLine} to ${item.line}, in this pull request's version.`
+          : `The question is about ${item.path}, line ${item.line}, in this pull request's version.`,
+      )
       break
     case 'pr':
       break

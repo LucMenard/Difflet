@@ -6,10 +6,10 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/ExplainPanel'
-import { api, inTauri, messageOf } from '@/lib/api'
+import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/useAsk'
+import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/lib/api'
 import { openLink } from '@/lib/links'
-import { useGitHubSession, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
+import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { setTheme, useTheme, type ThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -21,8 +21,6 @@ const SECTIONS = [
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ] as const
 
-const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new'
-
 function Heading({ children }: { children: ReactNode }) {
   return <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">{children}</h3>
 }
@@ -32,72 +30,185 @@ function Problem({ error }: { error: unknown }) {
   return <p className="text-sm text-[var(--sev-high)]">{messageOf(error)}</p>
 }
 
-function GitHubAccount() {
-  const session = useGitHubSession()
+type Provider = 'github' | 'ghe' | 'gitlab' | 'gitlab-self'
+
+const PROVIDERS: { id: Provider; label: string; kind: ConnectorKind; hosted: string | null }[] = [
+  { id: 'github', label: 'GitHub', kind: 'github', hosted: 'https://github.com' },
+  { id: 'ghe', label: 'GitHub Enterprise', kind: 'github', hosted: null },
+  { id: 'gitlab', label: 'GitLab', kind: 'gitlab', hosted: 'https://gitlab.com' },
+  { id: 'gitlab-self', label: 'GitLab, self-hosted', kind: 'gitlab', hosted: null },
+]
+
+/** Where to make a token, and what it needs, on each kind of host */
+function TokenHelp({ provider, web }: { provider: Provider; web: string | null }) {
+  const base = web?.replace(/\/+$/, '')
+  const page = !base
+    ? null
+    : provider === 'github'
+      ? `${base}/settings/personal-access-tokens/new`
+      : provider === 'ghe'
+        ? `${base}/settings/tokens/new`
+        : `${base}/-/user_settings/personal_access_tokens`
+  return (
+    <p className="text-xs text-muted-foreground">
+      {provider === 'github' && (
+        <>
+          A fine-grained token for the repositories you review, with <strong>Pull requests: Read and write</strong>,{' '}
+          <strong>Contents: Read</strong> and <strong>Metadata: Read</strong>, and <strong>Commit statuses: Read</strong> for checks. A
+          classic token with the <strong>repo</strong> scope works too.
+        </>
+      )}
+      {provider === 'ghe' && (
+        <>
+          A classic token (Settings › Developer settings › Personal access tokens › Tokens (classic)) with the{' '}
+          <strong>repo</strong> scope. If your organization uses SAML single sign-on, authorize the token for it after making
+          it.
+        </>
+      )}
+      {(provider === 'gitlab' || provider === 'gitlab-self') && (
+        <>
+          A personal access token with the <strong>api</strong> scope, to post your reviews; <strong>read_api</strong> is
+          enough to read only.
+        </>
+      )}{' '}
+      Clones are fetched with your own git credentials, not this token.{' '}
+      {page && /^https:\/\//.test(page) && (
+        <button type="button" className="text-[var(--action)] underline-offset-2 hover:underline" onClick={() => openLink(page)}>
+          Make one
+        </button>
+      )}
+    </p>
+  )
+}
+
+function ConnectorRow({ connector }: { connector: Connector }) {
   const queryClient = useQueryClient()
-  const [token, setToken] = useState('')
   const unpick = useApp((s) => s.unpick)
-  /** Another account (or none): nothing read with the last one stays on screen */
-  const forgetAccount = () => {
-    unpick()
-    for (const key of ['prs', 'pr', 'files', 'runs', 'findings', 'dismissed', 'item-questions', 'question']) queryClient.removeQueries({ queryKey: [key] })
-  }
-  const signIn = useMutation({
-    mutationFn: () => api.githubSignIn(token),
-    onSuccess: (user) => {
+  const picked = useApp((s) => s.picked)
+  const [token, setToken] = useState('')
+  const [replacing, setReplacing] = useState(false)
+  const replace = useMutation({
+    mutationFn: () => api.connectorSetToken(connector.id, token),
+    onSuccess: () => {
       setToken('')
-      forgetAccount()
-      queryClient.setQueryData(['github-session'], user)
+      setReplacing(false)
+      void queryClient.invalidateQueries({ queryKey: ['prs'] })
     },
   })
-  const signOut = useMutation({
-    mutationFn: api.githubSignOut,
+  const remove = useMutation({
+    mutationFn: () => api.connectorRemove(connector.id),
     onSuccess: () => {
-      forgetAccount()
-      queryClient.setQueryData(['github-session'], null)
+      if (picked?.connector === connector.id) unpick()
+      void queryClient.invalidateQueries({ queryKey: ['connectors'] })
+      void queryClient.invalidateQueries({ queryKey: ['prs'] })
+      void queryClient.invalidateQueries({ queryKey: ['repos'] })
     },
   })
   return (
+    <div className="flex flex-col gap-2 border-b px-3 py-2.5 last:border-b-0">
+      <div className="flex items-center gap-2">
+        <span className="font-medium">{connector.name}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {connector.login} · {connector.web}
+        </span>
+        <Button size="xs" variant="ghost" onClick={() => setReplacing((r) => !r)}>
+          New token
+        </Button>
+        <Button size="xs" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          Remove
+        </Button>
+      </div>
+      {replacing && (
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            replace.mutate()
+          }}
+        >
+          <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="The new token" aria-label={`New token for ${connector.name}`} autoComplete="off" />
+          <Button type="submit" size="sm" disabled={!token.trim() || replace.isPending}>
+            {replace.isPending && <Spinner />} Save
+          </Button>
+        </form>
+      )}
+      <Problem error={replace.error ?? remove.error} />
+    </div>
+  )
+}
+
+function Connectors() {
+  const connectors = useConnectors()
+  const queryClient = useQueryClient()
+  const [provider, setProvider] = useState<Provider>('github')
+  const [address, setAddress] = useState('')
+  const [name, setName] = useState('')
+  const [token, setToken] = useState('')
+  const chosen = PROVIDERS.find((p) => p.id === provider)!
+  const add = useMutation({
+    mutationFn: () => api.connectorAdd({ kind: chosen.kind, name: name.trim() || null, address: chosen.hosted ?? address, token }),
+    onSuccess: () => {
+      setToken('')
+      setAddress('')
+      setName('')
+      void queryClient.invalidateQueries({ queryKey: ['connectors'] })
+      void queryClient.invalidateQueries({ queryKey: ['prs'] })
+    },
+  })
+  const typedWeb = chosen.hosted ?? (address.trim() ? (address.includes('://') ? address.trim() : `https://${address.trim()}`) : null)
+  const list = connectors.data ?? []
+  return (
     <div className="flex flex-col gap-3 rounded-lg border p-4">
       <div className="flex items-center gap-2">
-        <span className="font-medium">GitHub</span>
-        <span className="text-xs text-muted-foreground">
-          {session.data ? `Signed in as ${session.data.login} · token in Windows Credential Manager` : 'Not signed in'}
-        </span>
-        {session.data && (
-          <Button className="ml-auto" size="sm" variant="outline" disabled={signOut.isPending} onClick={() => signOut.mutate()}>
-            Sign out
-          </Button>
-        )}
+        <span className="font-medium">Connectors</span>
+        <span className="text-xs text-muted-foreground">Where your pull requests live. Tokens stay in Windows Credential Manager.</span>
       </div>
-      <p className="text-xs text-muted-foreground">
-        A fine-grained token for the repositories you review, with <strong>Pull requests: Read and write</strong>,{' '}
-        <strong>Contents: Read</strong> and <strong>Metadata: Read</strong>. Add <strong>Commit statuses: Read</strong> to see
-        checks.{' '}
-        <button type="button" className="text-[var(--action)] underline-offset-2 hover:underline" onClick={() => openLink(TOKEN_PAGE)}>
-          Make one on GitHub
-        </button>
-      </p>
+      {list.length > 0 && (
+        <div className="overflow-hidden rounded-md border">
+          {list.map((c) => (
+            <ConnectorRow key={c.id} connector={c} />
+          ))}
+        </div>
+      )}
       <form
-        className="flex gap-2"
+        className="flex flex-col gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          signIn.mutate()
+          add.mutate()
         }}
       >
-        <Input
-          type="password"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          placeholder={session.data ? 'Paste a new token to replace it' : 'github_pat_…'}
-          aria-label="GitHub token"
-          autoComplete="off"
-        />
-        <Button type="submit" disabled={!token.trim() || signIn.isPending}>
-          {signIn.isPending && <Spinner />} Save
-        </Button>
+        <div role="radiogroup" aria-label="Host" className="flex flex-wrap gap-1 self-start rounded-md bg-muted p-0.5">
+          {PROVIDERS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={provider === p.id}
+              onClick={() => setProvider(p.id)}
+              className={cn('rounded px-2.5 py-1 text-xs font-medium text-muted-foreground', provider === p.id && 'bg-background text-foreground shadow-sm')}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {!chosen.hosted && (
+          <Input
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            placeholder={chosen.kind === 'github' ? 'github.mycompany.com, or mycompany.ghe.com' : 'gitlab.mycompany.com'}
+            aria-label="Host address"
+          />
+        )}
+        <div className="grid grid-cols-[12rem_1fr_auto] gap-2">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder={`Name (${chosen.label})`} aria-label="Connector name" maxLength={60} />
+          <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="Token" aria-label="Token" autoComplete="off" />
+          <Button type="submit" disabled={!token.trim() || (!chosen.hosted && !address.trim()) || add.isPending}>
+            {add.isPending && <Spinner />} Connect
+          </Button>
+        </div>
+        <TokenHelp provider={provider} web={typedWeb} />
       </form>
-      <Problem error={signIn.error ?? signOut.error ?? (session.data ? null : session.error)} />
+      <Problem error={add.error} />
     </div>
   )
 }
@@ -157,11 +268,15 @@ function SprocketAccount() {
 
 function Repositories() {
   const repos = useRepos()
+  const connectors = useConnectors()
   const queryClient = useQueryClient()
+  const list = connectors.data ?? []
+  const [chosen, setConnector] = useState<string | null>(null)
+  const connector = chosen ?? list[0]?.id ?? ''
   const [repo, setRepo] = useState('')
   const [folder, setFolder] = useState('')
   const link = useMutation({
-    mutationFn: () => api.repoLink(repo, folder),
+    mutationFn: () => api.repoLink(connector, repo, folder),
     onSuccess: () => {
       setRepo('')
       setFolder('')
@@ -169,7 +284,7 @@ function Repositories() {
     },
   })
   const unlink = useMutation({
-    mutationFn: (r: string) => api.repoUnlink(r),
+    mutationFn: (r: { connector: string; repo: string }) => api.repoUnlink(r.connector, r.repo),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['repos'] }),
   })
   const browse = async () => {
@@ -177,6 +292,8 @@ function Repositories() {
     const picked = await pickFolder({ directory: true, title: 'The clone of this repository' })
     if (typeof picked === 'string') setFolder(picked)
   }
+  const nameOf = (id: string) => list.find((c) => c.id === id)?.name ?? 'Removed connector'
+  const kind = list.find((c) => c.id === connector)?.kind
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
@@ -185,32 +302,53 @@ function Repositories() {
       </p>
       <div className="overflow-hidden rounded-lg border">
         {(repos.data ?? []).map((r) => (
-          <div key={r.repo} className="flex items-center gap-3 border-b px-3 py-2 last:border-b-0">
+          <div key={`${r.connector}/${r.repo}`} className="flex items-center gap-3 border-b px-3 py-2 last:border-b-0">
             <span className="font-mono text-sm">{r.repo}</span>
+            {list.length > 1 && <span className="text-xs text-muted-foreground">{nameOf(r.connector)}</span>}
             <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{r.folder}</span>
-            <Button size="xs" variant="ghost" onClick={() => unlink.mutate(r.repo)}>
+            <Button size="xs" variant="ghost" onClick={() => unlink.mutate(r)}>
               Remove
             </Button>
           </div>
         ))}
         {repos.data?.length === 0 && <p className="px-3 py-2 text-sm text-muted-foreground">No repository linked yet.</p>}
       </div>
-      <form
-        className="grid grid-cols-[12rem_1fr_auto_auto] gap-2"
-        onSubmit={(e) => {
-          e.preventDefault()
-          link.mutate()
-        }}
-      >
-        <Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="owner/name" aria-label="Repository" />
-        <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="C:\src\name" aria-label="Clone folder" />
-        <Button type="button" variant="outline" onClick={() => void browse()}>
-          Browse…
-        </Button>
-        <Button type="submit" disabled={!repo.trim() || !folder.trim() || link.isPending}>
-          {link.isPending && <Spinner />} Link
-        </Button>
-      </form>
+      {list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Add a connector in Accounts first.</p>
+      ) : (
+        <form
+          className="flex flex-col gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            link.mutate()
+          }}
+        >
+          <div className="grid grid-cols-[auto_14rem_1fr] gap-2">
+            <select
+              aria-label="Connector"
+              value={connector}
+              onChange={(e) => setConnector(e.target.value)}
+              className="h-8 rounded-md border bg-background px-2 text-sm"
+            >
+              {list.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder={kind === 'gitlab' ? 'group/project' : 'owner/name'} aria-label="Repository" />
+            <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="C:\src\name" aria-label="Clone folder" />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => void browse()}>
+              Browse…
+            </Button>
+            <Button type="submit" disabled={!connector || !repo.trim() || !folder.trim() || link.isPending}>
+              {link.isPending && <Spinner />} Link
+            </Button>
+          </div>
+        </form>
+      )}
       <Problem error={link.error ?? unlink.error} />
     </div>
   )
@@ -224,7 +362,7 @@ function Reviews() {
   const [typed, setAgent] = useState<string | null>(null)
   const agent = typed ?? settings.data?.explainAgent ?? ''
   const save = useMutation({
-    mutationFn: ({ key, value }: { key: 'reviewWorkflow' | 'explainAgent'; value: string | null }) => api.setSetting(key, value),
+    mutationFn: ({ key, value }: { key: 'reviewWorkflow' | 'explainAgent' | 'fixWorkflow'; value: string | null }) => api.setSetting(key, value),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['settings'] }),
   })
   return (
@@ -238,13 +376,34 @@ function Reviews() {
           className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
         >
           <option value="">The first Sprocket offers</option>
-          {(workflows.data ?? []).map((w) => (
+          {reviewWorkflows(workflows.data).map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
             </option>
           ))}
         </select>
         <p className="text-xs text-muted-foreground">What Review with Sprocket starts. Sprocket offers the workflows marked for pull requests.</p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="fix-workflow">Fix workflow</Label>
+        <select
+          id="fix-workflow"
+          value={settings.data?.fixWorkflow ?? ''}
+          onChange={(e) => save.mutate({ key: 'fixWorkflow', value: e.target.value || null })}
+          disabled={fixWorkflows(workflows.data).length === 0}
+          className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
+        >
+          <option value="">{fixWorkflows(workflows.data).length === 0 ? 'None offered' : 'The first Sprocket offers'}</option>
+          {fixWorkflows(workflows.data).map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-muted-foreground">
+          What Fix starts on a finding or a thread: a workflow of Sprocket that is both offered on pull requests and runs what you ask. Its agent changes the checkout only. You read
+          the change in Difflet, and Difflet pushes it when you say so. Without such a workflow, there is no Fix.
+        </p>
       </div>
       <form
         className="flex flex-col gap-2"
@@ -300,7 +459,7 @@ export function SettingsDialog() {
   const openSettings = useApp((s) => s.openSettings)
   const close = useApp((s) => s.closeSettings)
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !useApp.getState().paletteOpen && close()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [close])
@@ -334,7 +493,7 @@ export function SettingsDialog() {
             <Heading>{SECTIONS.find((s) => s.id === section)?.label}</Heading>
             {section === 'accounts' && (
               <>
-                <GitHubAccount />
+                <Connectors />
                 <SprocketAccount />
               </>
             )}

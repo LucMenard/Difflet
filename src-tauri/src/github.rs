@@ -1,271 +1,64 @@
-//! GitHub: the token, and the calls Difflet makes to read pull requests.
+//! GitHub and GitHub Enterprise: how Difflet reads pull requests there.
 //!
-//! The interface makes no network calls: everything goes through here, and the token never reaches it. The token is a
-//! fine-grained personal access token kept in Credential Manager. REST serves the lists and the files (with their ETag,
-//! so polling costs little against the rate limit), GraphQL the pull request itself: REST doesn't say whether a review
-//! thread is resolved.
+//! REST serves the lists and the files (with their ETag, so polling costs little against the rate limit), GraphQL the
+//! pull request itself (REST doesn't say whether a review thread is resolved) and the checks of the pull requests listed. The same calls work on github.com,
+//! `*.ghe.com` and a GitHub Enterprise server; only the addresses differ (see `Connector::api`).
 
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::Duration;
 
-use keyring::Entry;
-use reqwest::header::{ACCEPT, ETAG, HeaderMap, IF_NONE_MATCH};
-use reqwest::{Method, StatusCode};
-use serde::{Deserialize, Serialize};
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
+use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
+use crate::db::Side;
+use crate::review::{LineComment, Verdict};
 
-const KEYRING_SERVICE: &str = "com.difflet.app";
-const KEYRING_USER: &str = "github";
-const API: &str = "https://api.github.com";
 /// Pages of 100 files read at most (GitHub lists 3000 files at most)
 const MAX_FILE_PAGES: usize = 30;
-
-pub fn build_http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(concat!("Difflet/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(20))
-        .build()
-        .expect("failed to build HTTP client")
-}
-
-/// What GitHub answered before, by URL, with its ETag: a 304 costs nothing against the rate limit.
-#[derive(Default)]
-pub struct GitHub {
-    cache: Mutex<HashMap<String, (String, Value)>>,
-}
-
-impl GitHub {
-    fn cached(&self, url: &str) -> Option<(String, Value)> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(url).cloned()
-    }
-
-    fn keep(&self, url: &str, etag: String, value: &Value) {
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        if cache.len() > 500 {
-            cache.clear();
-        }
-        cache.insert(url.to_string(), (etag, value.clone()));
-    }
-
-    fn forget_all(&self) {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    token: String,
-    login: String,
-}
+/// Pages of 100 pull requests read at most per search: past that the list says it is cut
+const MAX_LIST_PAGES: usize = 3;
+/// Pull requests whose checks are asked for in one call
+const CHECKS_PER_CALL: usize = 40;
 
 fn error(message: impl Into<String>) -> AppError {
-    AppError::new("github", message)
+    AppError::new("forge", message)
 }
 
-fn keychain(e: keyring::Error) -> AppError {
-    AppError::new("keychain", e.to_string())
-}
-
-fn entry() -> Result<Entry> {
-    Entry::new(KEYRING_SERVICE, KEYRING_USER).map_err(keychain)
-}
-
-fn load() -> Result<Option<Saved>> {
-    match entry()?.get_password() {
-        Ok(json) => serde_json::from_str(&json).map(Some).map_err(|e| AppError::new("keychain", format!("The GitHub token is unreadable: {e}"))),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(keychain(e)),
-    }
-}
-
-fn token() -> Result<String> {
-    load()?.map(|s| s.token).ok_or_else(|| AppError::new("githubAuth", "Paste a GitHub token in Settings › Accounts"))
-}
-
-/// `owner/name`, as GitHub allows them, and a number of 1 or more: they end up in URLs and git commands.
-pub fn check_pr(repo: &str, number: u64) -> Result<()> {
-    check_repo(repo)?;
-    if number == 0 {
-        return Err(AppError::invalid("Invalid pull request number"));
-    }
-    Ok(())
-}
-
-pub fn check_repo(repo: &str) -> Result<()> {
-    let name_ok = |s: &str| {
-        !s.is_empty() && s.len() <= 100 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
-    };
-    match repo.split_once('/') {
-        Some((owner, name)) if name_ok(owner) && name_ok(name) => Ok(()),
-        _ => Err(AppError::invalid("A repository looks like owner/name")),
-    }
-}
-
-/// Why GitHub refused a call, in words: a token it doesn't take, the rate limit, or a permission the token lacks
-/// (GitHub names the permissions it wanted in `X-Accepted-GitHub-Permissions`).
-fn refusal(status: StatusCode, headers: &HeaderMap, body: &Value) -> AppError {
-    let said = body["message"].as_str().unwrap_or_default();
-    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string();
-    match status {
-        StatusCode::UNAUTHORIZED => AppError::new("githubAuth", "GitHub refused the token: paste a new one in Settings › Accounts"),
-        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS if header("x-ratelimit-remaining") == "0" || said.contains("rate limit") => {
-            error("GitHub's rate limit is reached for now: try again in a few minutes")
-        }
-        _ => {
-            let wanted = header("x-accepted-github-permissions");
-            let mut message = if said.is_empty() { format!("GitHub answered {status}") } else { format!("GitHub: {said}") };
-            if !wanted.is_empty() {
-                message.push_str(&format!(". The token needs these permissions: {wanted}"));
-            } else if status == StatusCode::NOT_FOUND {
-                message.push_str(". The token may not cover this repository");
-            }
-            error(message)
-        }
-    }
-}
-
-fn network(e: reqwest::Error) -> AppError {
-    if e.is_connect() || e.is_timeout() {
-        AppError::new("network", "Couldn't reach GitHub. Check your connection.")
-    } else {
-        AppError::new("network", e.to_string())
-    }
-}
-
-async fn rest(http: &reqwest::Client, gh: &GitHub, token: &str, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-    let url = format!("{API}{path}");
-    let mut request = http
-        .request(method.clone(), &url)
-        .bearer_auth(token)
-        .header(ACCEPT, "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28");
-    let cached = if method == Method::GET { gh.cached(&url) } else { None };
-    if let Some((etag, _)) = &cached {
-        request = request.header(IF_NONE_MATCH, etag);
-    }
-    if let Some(body) = body {
-        request = request.json(&body);
-    }
-    let response = request.send().await.map_err(network)?;
-    let status = response.status();
-    if status == StatusCode::NOT_MODIFIED
-        && let Some((_, value)) = cached
-    {
-        return Ok(value);
-    }
-    let headers = response.headers().clone();
-    let value: Value = response.json().await.unwrap_or(Value::Null);
-    if !status.is_success() {
-        return Err(refusal(status, &headers, &value));
-    }
-    if method == Method::GET
-        && let Some(etag) = headers.get(ETAG).and_then(|v| v.to_str().ok())
-    {
-        gh.keep(&url, etag.to_string(), &value);
-    }
-    Ok(value)
-}
-
-/// A GraphQL query: its `data`, and the errors GitHub gave next to it (a field the token may not read comes back as
-/// null with an error, the rest of the answer being fine).
-async fn graphql(http: &reqwest::Client, token: &str, query: &str, variables: Value) -> Result<(Value, Vec<String>)> {
-    let response = http
-        .post(format!("{API}/graphql"))
-        .bearer_auth(token)
-        .json(&json!({ "query": query, "variables": variables }))
-        .send()
-        .await
-        .map_err(network)?;
-    let status = response.status();
-    let headers = response.headers().clone();
-    let value: Value = response.json().await.unwrap_or(Value::Null);
-    if !status.is_success() {
-        return Err(refusal(status, &headers, &value));
-    }
-    let errors = value["errors"].as_array().map(|list| list.iter().filter_map(|e| e["message"].as_str().map(str::to_string)).collect()).unwrap_or_default();
-    Ok((value["data"].clone(), errors))
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubUser {
-    pub login: String,
-    pub name: Option<String>,
-    pub avatar_url: Option<String>,
-}
-
-fn user_from(v: &Value) -> Result<GitHubUser> {
-    Ok(GitHubUser {
+pub async fn user(api: &Api<'_>) -> Result<User> {
+    let v = api.get("/user").await?.body;
+    Ok(User {
         login: v["login"].as_str().ok_or_else(|| error("GitHub didn't say who the token belongs to"))?.to_string(),
         name: v["name"].as_str().map(str::to_string),
-        avatar_url: v["avatar_url"].as_str().map(str::to_string),
     })
 }
 
-/// Checks the token with GitHub, then keeps it in Credential Manager.
-#[tauri::command]
-pub async fn github_sign_in(http: tauri::State<'_, reqwest::Client>, gh: tauri::State<'_, GitHub>, token: String) -> Result<GitHubUser> {
-    let token = token.trim().to_string();
-    if token.is_empty() || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(AppError::invalid("Paste the token as GitHub showed it"));
-    }
-    gh.forget_all();
-    let user = user_from(&rest(&http, &gh, &token, Method::GET, "/user", None).await?)?;
-    let saved = Saved { token, login: user.login.clone() };
-    let json = serde_json::to_string(&saved).map_err(|e| AppError::new("keychain", e.to_string()))?;
-    entry()?.set_password(&json).map_err(keychain)?;
-    Ok(user)
-}
-
-/// Who the saved token belongs to; None without one.
-#[tauri::command]
-pub async fn github_session(http: tauri::State<'_, reqwest::Client>, gh: tauri::State<'_, GitHub>) -> Result<Option<GitHubUser>> {
-    let Some(saved) = load()? else { return Ok(None) };
-    user_from(&rest(&http, &gh, &saved.token, Method::GET, "/user", None).await?).map(Some)
-}
-
-#[tauri::command]
-pub fn github_sign_out(gh: tauri::State<'_, GitHub>) -> Result<()> {
-    gh.forget_all();
-    match entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(keychain(e)),
-    }
-}
-
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PrSummary {
-    pub repo: String,
-    pub number: u64,
-    pub title: String,
-    pub author: Option<String>,
-    pub updated_at: String,
-    pub draft: bool,
-    /// `open`, `closed` or `merged`
-    pub state: String,
-    pub url: String,
-    pub comments: u64,
-}
-
-/// `https://api.github.com/repos/acme/shop` → `acme/shop`
-fn repo_of(url: &str) -> Option<String> {
-    let rest = url.strip_prefix(&format!("{API}/repos/"))?;
-    check_repo(rest).ok()?;
+/// `https://api.github.com/repos/acme/shop` → `acme/shop`, for this connector's API only
+fn repo_of(api_base: &str, url: &str) -> Option<String> {
+    let rest = url.strip_prefix(&format!("{api_base}/repos/"))?;
+    check_repo(Kind::Github, rest).ok()?;
     Some(rest.to_string())
 }
 
-fn summaries(search: &Value) -> Vec<PrSummary> {
+/// Labels as GitHub gives them: a name, and a colour as six hexadecimal digits
+fn labels_of(labels: &Value) -> Vec<Label> {
+    labels
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| Some(Label { name: l["name"].as_str()?.to_string(), color: l["color"].as_str().and_then(label_color) }))
+        .collect()
+}
+
+fn summaries(connector: &str, api_base: &str, search: &Value) -> Vec<PrSummary> {
     let Some(items) = search["items"].as_array() else { return Vec::new() };
     items
         .iter()
         .filter_map(|item| {
-            let repo = repo_of(item["repository_url"].as_str()?)?;
+            let repo = repo_of(api_base, item["repository_url"].as_str()?)?;
             let merged = !item["pull_request"]["merged_at"].is_null();
             Some(PrSummary {
+                connector: connector.to_string(),
                 repo,
                 number: item["number"].as_u64()?,
                 title: item["title"].as_str()?.to_string(),
@@ -275,6 +68,10 @@ fn summaries(search: &Value) -> Vec<PrSummary> {
                 state: if merged { "merged".into() } else { item["state"].as_str().unwrap_or("open").to_string() },
                 url: item["html_url"].as_str()?.to_string(),
                 comments: item["comments"].as_u64().unwrap_or(0),
+                created_at: item["created_at"].as_str().unwrap_or_default().to_string(),
+                labels: labels_of(&item["labels"]),
+                // Asked apart (`checks`): the search doesn't say
+                checks: None,
             })
         })
         .collect()
@@ -290,83 +87,183 @@ fn tab_query(tab: &str) -> Result<&'static str> {
     })
 }
 
-/// A tab of the list: pull requests found by a GitHub search, latest first.
-#[tauri::command]
-pub async fn pr_list(http: tauri::State<'_, reqwest::Client>, gh: tauri::State<'_, GitHub>, tab: String) -> Result<Vec<PrSummary>> {
-    let query = tab_query(&tab)?;
-    let url = reqwest::Url::parse_with_params(
-        "http://x/search/issues",
-        &[("q", query), ("sort", "updated"), ("order", "desc"), ("per_page", "50")],
-    )
-    .map_err(|e| error(e.to_string()))?;
-    let path = format!("{}?{}", url.path(), url.query().unwrap_or_default());
-    Ok(summaries(&rest(&http, &gh, &token()?, Method::GET, &path, None).await?))
+/// A repository's own list of pull requests (`GET /repos/{o}/{r}/pulls`), read into the list's shape
+fn pulls(connector: &str, repo: &str, page: &Value) -> Vec<PrSummary> {
+    page.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            Some(PrSummary {
+                connector: connector.to_string(),
+                // As GitHub writes it, so it is the same pull request in every tab whatever case it was asked in
+                repo: p["base"]["repo"]["full_name"].as_str().filter(|name| name.eq_ignore_ascii_case(repo)).unwrap_or(repo).to_string(),
+                number: p["number"].as_u64()?,
+                title: p["title"].as_str()?.to_string(),
+                author: p["user"]["login"].as_str().map(str::to_string),
+                updated_at: p["updated_at"].as_str().unwrap_or_default().to_string(),
+                draft: p["draft"].as_bool().unwrap_or(false),
+                state: p["state"].as_str().unwrap_or("open").to_string(),
+                url: p["html_url"].as_str()?.to_string(),
+                // This list doesn't count them
+                comments: 0,
+                created_at: p["created_at"].as_str().unwrap_or_default().to_string(),
+                labels: labels_of(&p["labels"]),
+                checks: None,
+            })
+        })
+        .collect()
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Reviewer {
-    pub name: String,
-    /// `REQUESTED`, or the state of their latest review: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`…
-    pub state: String,
+/// Every open pull request of a repository, latest first. Asked of the repository itself rather than searched for:
+/// it is exact, the same on every GitHub Enterprise version, and doesn't count against the search's rate limit.
+async fn open_pulls(api: &Api<'_>, repo: &str) -> Result<Listed> {
+    let mut found = Listed::default();
+    for page in 1..=MAX_LIST_PAGES {
+        let batch = match api.get(&format!("/repos/{repo}/pulls?state=open&sort=updated&direction=desc&per_page=100&page={page}")).await {
+            Ok(answer) => answer.body,
+            Err(e) if page > 1 => {
+                found.warnings.push(format!("{repo}'s list stops early: {}", e.message));
+                found.cut = true;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let got = batch.as_array().map_or(0, Vec::len);
+        found.items.extend(pulls(&api.connector.id, repo, &batch));
+        // This list gives no total: a full last page means there may be more
+        found.cut = got == 100;
+        if got < 100 {
+            break;
+        }
+    }
+    found.total = found.items.len() as u64;
+    Ok(found)
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadComment {
-    pub id: String,
-    pub database_id: Option<u64>,
-    pub author: Option<String>,
-    pub body: String,
-    pub created_at: String,
-    pub url: String,
+/// A search, latest first, page after page until it is all read or `MAX_LIST_PAGES` are. A page that fails after the
+/// first leaves what was read, said to be cut.
+async fn search(api: &Api<'_>, query: &str) -> Result<Listed> {
+    let mut found = Listed::default();
+    let mut read = 0;
+    for page in 1..=MAX_LIST_PAGES {
+        let number = page.to_string();
+        let url = reqwest::Url::parse_with_params("http://x/search/issues", &[("q", query), ("sort", "updated"), ("order", "desc"), ("per_page", "100"), ("page", number.as_str())])
+            .map_err(|e| error(e.to_string()))?;
+        let answer = match api.get(&format!("{}?{}", url.path(), url.query().unwrap_or_default())).await {
+            Ok(answer) => answer.body,
+            Err(e) if page > 1 => {
+                found.warnings.push(format!("The list stops early: {}", e.message));
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let got = answer["items"].as_array().map_or(0, Vec::len) as u64;
+        read += got;
+        found.total = answer["total_count"].as_u64().unwrap_or(0);
+        found.items.extend(summaries(&api.connector.id, &api.connector.api(), &answer));
+        if got < 100 || read >= found.total {
+            break;
+        }
+    }
+    // By what the host sent, not by what was kept of it
+    found.cut = read < found.total;
+    Ok(found)
 }
 
-/// A review thread: comments people left on a line.
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Thread {
-    pub id: String,
-    pub path: String,
-    /// None when the line is no longer in the diff
-    pub line: Option<u64>,
-    pub start_line: Option<u64>,
-    pub resolved: bool,
-    pub outdated: bool,
-    pub diff_hunk: Option<String>,
-    pub comments: Vec<ThreadComment>,
+/// A tab of the list: pull requests found by a GitHub search, latest first. `all`: every open one of `repos`, a few
+/// repositories at a time; one that can't be read is named and the others still show.
+pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> {
+    if tab != "all" {
+        return search(api, tab_query(tab)?).await;
+    }
+    let mut all = Listed::default();
+    let mut failed = 0;
+    let mut first_error = None;
+    for chunk in repos.chunks(REPOS_AT_ONCE) {
+        let results = futures_util::future::join_all(chunk.iter().map(|repo| open_pulls(api, repo))).await;
+        for (repo, result) in chunk.iter().zip(results) {
+            match result {
+                Ok(found) => all.add(found),
+                Err(e) => {
+                    failed += 1;
+                    all.warnings.push(format!("{repo} couldn't be read: {}", e.message));
+                    first_error.get_or_insert(e);
+                }
+            }
+        }
+    }
+    // None could be read: that is the connector's trouble (its token, the network), said as such
+    match first_error {
+        Some(e) if failed == repos.len() => Err(e),
+        _ => Ok(all),
+    }
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PrDetail {
-    pub repo: String,
-    pub number: u64,
-    pub title: String,
-    pub body: String,
-    pub url: String,
-    /// `OPEN`, `CLOSED` or `MERGED`
-    pub state: String,
-    pub draft: bool,
-    pub author: Option<String>,
-    pub head_ref: String,
-    pub head_sha: String,
-    pub base_ref: String,
-    /// From a fork
-    pub cross_repository: bool,
-    pub additions: u64,
-    pub deletions: u64,
-    pub changed_files: u64,
-    pub created_at: String,
-    pub updated_at: String,
-    pub review_decision: Option<String>,
-    pub reviewers: Vec<Reviewer>,
-    /// The head commit's checks together: `SUCCESS`, `FAILURE`, `PENDING`, `ERROR`, `EXPECTED`; None when it has none
-    /// or the token can't read them
-    pub checks: Option<String>,
-    pub threads: Vec<Thread>,
-    /// What GitHub couldn't give (a part the token may not read)
-    pub warnings: Vec<String>,
+/// The query for the checks of pull requests, several repositories and pull requests in one call, each under an alias
+/// (`r0`, `p412`), and which pull request each alias stands for. Names were checked: letters, digits, `-_.` only.
+fn checks_query(prs: &[(String, u64)]) -> (String, Vec<(String, String, String)>) {
+    let mut repos: Vec<&str> = Vec::new();
+    for (repo, _) in prs {
+        if !repos.contains(&repo.as_str()) {
+            repos.push(repo);
+        }
+    }
+    debug_assert!(prs.iter().all(|(repo, _)| check_repo(Kind::Github, repo).is_ok()), "names are inlined in the query");
+    let mut query = String::from("query {");
+    let mut index = Vec::new();
+    for (i, repo) in repos.iter().enumerate() {
+        let (owner, name) = repo.split_once('/').unwrap_or_default();
+        query.push_str(&format!(" r{i}: repository(owner: \"{owner}\", name: \"{name}\") {{"));
+        for (_, number) in prs.iter().filter(|(r, _)| r == repo) {
+            query.push_str(&format!(" p{number}: pullRequest(number: {number}) {{ commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} }}"));
+            index.push((format!("r{i}"), format!("p{number}"), format!("{repo}#{number}")));
+        }
+        query.push_str(" }");
+    }
+    query.push_str(" }");
+    (query, index)
+}
+
+fn checks_from(data: &Value, index: &[(String, String, String)]) -> HashMap<String, String> {
+    index
+        .iter()
+        .filter_map(|(r, p, key)| {
+            let state = data[r][p]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str()?;
+            Some((key.clone(), state.to_string()))
+        })
+        .collect()
+}
+
+/// The checks of pull requests, by `repo#number`; one without checks isn't in the answer.
+pub async fn checks(api: &Api<'_>, prs: &[(String, u64)]) -> Result<HashMap<String, String>> {
+    let mut all = HashMap::new();
+    let mut asked = false;
+    for batch in prs.chunks(CHECKS_PER_CALL) {
+        match checks_of_batch(api, batch).await {
+            Ok(found) => all.extend(found),
+            // The first call failing is the host refusing them all; a later one leaves what the others gave
+            Err(e) if !asked => return Err(e),
+            Err(_) => {}
+        }
+        asked = true;
+    }
+    Ok(all)
+}
+
+async fn checks_of_batch(api: &Api<'_>, batch: &[(String, u64)]) -> Result<HashMap<String, String>> {
+    let (query, index) = checks_query(batch);
+    let (data, errors) = graphql(api, &query, json!({})).await?;
+    if data.is_null() {
+        let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
+        return Err(error(if unknown_field {
+            "This GitHub Enterprise server doesn't give checks to Difflet".to_string()
+        } else if errors.is_empty() {
+            "GitHub didn't give the checks".to_string()
+        } else {
+            format!("GitHub: {}", errors.join("; "))
+        }));
+    }
+    Ok(checks_from(&data, &index))
 }
 
 const PR_QUERY: &str = r#"
@@ -377,13 +274,32 @@ query($owner: String!, $name: String!, $number: Int!) {
       additions deletions changedFiles
       author { login }
       headRefName headRefOid baseRefName isCrossRepository reviewDecision
-      reviewRequests(first: 30) { nodes { requestedReviewer { ... on User { login } ... on Team { name } ... on Bot { login } } } }
+      reviewRequests(first: 30) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
       latestReviews(first: 30) { nodes { author { login } state } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviewThreads(first: 100) {
         nodes {
-          id isResolved isOutdated path line startLine
-          comments(first: 50) { nodes { id databaseId author { login } body createdAt url diffHunk } }
+          id isResolved isOutdated path line originalLine startLine diffSide
+          comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
+        }
+      }
+    }
+  }
+}"#;
+
+/// Without the fields an older GitHub Enterprise server may not know: one unknown field fails the whole query there
+const PR_QUERY_PLAIN: &str = r#"
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title body url state isDraft createdAt updatedAt
+      additions deletions changedFiles
+      author { login }
+      headRefName headRefOid baseRefName isCrossRepository
+      reviewThreads(first: 100) {
+        nodes {
+          id isResolved isOutdated path line diffSide
+          comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
     }
@@ -394,7 +310,7 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
-fn detail_from(repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDetail> {
+fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDetail> {
     let pr = &data["repository"]["pullRequest"];
     if pr.is_null() {
         let why = if warnings.is_empty() { "GitHub didn't find this pull request".to_string() } else { format!("GitHub: {}", warnings.join("; ")) };
@@ -417,33 +333,33 @@ fn detail_from(repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDeta
         .as_array()
         .into_iter()
         .flatten()
-        .map(|t| {
-            let comments: Vec<ThreadComment> = t["comments"]["nodes"]
+        .map(|t| Thread {
+            id: text(&t["id"]),
+            path: text(&t["path"]),
+            line: t["line"].as_u64(),
+            // A thread on a removed line counts in the base version
+            side: if t["diffSide"] == "LEFT" { Side::Old } else { Side::New },
+            original_line: t["originalLine"].as_u64(),
+            start_line: t["startLine"].as_u64(),
+            resolved: t["isResolved"].as_bool().unwrap_or(false),
+            outdated: t["isOutdated"].as_bool().unwrap_or(false),
+            diff_hunk: t["comments"]["nodes"][0]["diffHunk"].as_str().map(str::to_string),
+            comments: t["comments"]["nodes"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .map(|c| ThreadComment {
                     id: text(&c["id"]),
-                    database_id: c["databaseId"].as_u64(),
                     author: c["author"]["login"].as_str().map(str::to_string),
                     body: text(&c["body"]),
                     created_at: text(&c["createdAt"]),
                     url: text(&c["url"]),
                 })
-                .collect();
-            Thread {
-                id: text(&t["id"]),
-                path: text(&t["path"]),
-                line: t["line"].as_u64(),
-                start_line: t["startLine"].as_u64(),
-                resolved: t["isResolved"].as_bool().unwrap_or(false),
-                outdated: t["isOutdated"].as_bool().unwrap_or(false),
-                diff_hunk: t["comments"]["nodes"][0]["diffHunk"].as_str().map(str::to_string),
-                comments,
-            }
+                .collect(),
         })
         .collect();
     Ok(PrDetail {
+        connector: connector.to_string(),
         repo: repo.to_string(),
         number: pr["number"].as_u64().unwrap_or_default(),
         title: text(&pr["title"]),
@@ -455,7 +371,8 @@ fn detail_from(repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDeta
         head_ref: text(&pr["headRefName"]),
         head_sha: text(&pr["headRefOid"]),
         base_ref: text(&pr["baseRefName"]),
-        cross_repository: pr["isCrossRepository"].as_bool().unwrap_or(false),
+        // A fork unless the host says it isn't: Fix pushes to the branch only in the repository itself
+        cross_repository: pr["isCrossRepository"].as_bool().unwrap_or(true),
         additions: pr["additions"].as_u64().unwrap_or_default(),
         deletions: pr["deletions"].as_u64().unwrap_or_default(),
         changed_files: pr["changedFiles"].as_u64().unwrap_or_default(),
@@ -469,26 +386,67 @@ fn detail_from(repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDeta
     })
 }
 
-/// The pull request: what it is, its reviewers, its checks and its review threads.
-#[tauri::command]
-pub async fn pr_detail(http: tauri::State<'_, reqwest::Client>, repo: String, number: u64) -> Result<PrDetail> {
-    check_pr(&repo, number)?;
-    let (owner, name) = repo.split_once('/').unwrap_or_default();
-    let (data, errors) = graphql(&http, &token()?, PR_QUERY, json!({ "owner": owner, "name": name, "number": number })).await?;
-    detail_from(&repo, &data, errors)
+/// A GraphQL query: its `data`, and the errors GitHub gave next to it (a field the token may not read comes back as
+/// null with an error, the rest of the answer being fine).
+async fn graphql(api: &Api<'_>, query: &str, variables: Value) -> Result<(Value, Vec<String>)> {
+    let body = json!({ "query": query, "variables": variables });
+    let value = api.send(Method::POST, &api.connector.graphql(), Some(&body)).await?.body;
+    let errors = value["errors"].as_array().map(|list| list.iter().filter_map(|e| e["message"].as_str().map(str::to_string)).collect()).unwrap_or_default();
+    Ok((value["data"].clone(), errors))
 }
 
-#[derive(Serialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct PrFile {
-    pub path: String,
-    pub previous_path: Option<String>,
-    /// `added`, `removed`, `modified`, `renamed`…
-    pub status: String,
-    pub additions: u64,
-    pub deletions: u64,
-    /// The unified diff; None for a binary file or one too large for GitHub to show
-    pub patch: Option<String>,
+/// The pull request: what it is, its reviewers, its checks and its review threads.
+pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> {
+    let (owner, name) = repo.split_once('/').unwrap_or_default();
+    let vars = json!({ "owner": owner, "name": name, "number": number });
+    let (data, errors) = graphql(api, PR_QUERY, vars.clone()).await?;
+    let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
+    if data.is_null() && unknown_field && !api.connector.is_github_com() {
+        // An older server refuses the whole query over a field it doesn't know: ask again without the newer ones
+        let (data, mut more) = graphql(api, PR_QUERY_PLAIN, vars).await?;
+        more.push("This GitHub Enterprise server doesn't give reviewers or checks to Difflet".into());
+        return detail_from(&api.connector.id, repo, &data, more);
+    }
+    detail_from(&api.connector.id, repo, &data, errors)
+}
+
+/// A comment of a review as GitHub takes it: on a line of the pull request's version (RIGHT) or of the base's (LEFT, a
+/// removed line), or on a range that ends there
+fn review_comment(c: &LineComment<'_>) -> Value {
+    let side = |s: Side| if s == Side::Old { "LEFT" } else { "RIGHT" };
+    let mut v = json!({ "path": c.path, "line": c.line, "side": side(c.side), "body": c.body });
+    if let Some((start, start_side)) = c.start {
+        v["start_line"] = json!(start);
+        v["start_side"] = json!(side(start_side));
+    }
+    v
+}
+
+/// Sends a review in one call: its text, its comments on lines of the pull request's version, and the verdict.
+pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verdict: Verdict, text: &str, comments: &[&LineComment<'_>]) -> Result<Option<String>> {
+    let event = match verdict {
+        Verdict::Comment => "COMMENT",
+        Verdict::RequestChanges => "REQUEST_CHANGES",
+        Verdict::Approve => "APPROVE",
+    };
+    let comments: Vec<Value> = comments.iter().map(|c| review_comment(c)).collect();
+    let mut body = json!({ "commit_id": head_sha, "event": event, "comments": comments });
+    if !text.is_empty() {
+        body["body"] = json!(text);
+    }
+    let url = format!("{}/repos/{repo}/pulls/{number}/reviews", api.connector.api());
+    let answer = api.send(Method::POST, &url, Some(&body)).await?.body;
+    Ok(answer["html_url"].as_str().map(str::to_string))
+}
+
+/// Answers a review thread (REST answers a comment, not a thread: GraphQL does)
+pub async fn reply(api: &Api<'_>, thread: &str, body: &str) -> Result<()> {
+    let query = "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }";
+    let (data, errors) = graphql(api, query, json!({ "thread": thread, "body": body })).await?;
+    if data["addPullRequestReviewThreadReply"]["comment"]["id"].is_null() {
+        return Err(error(if errors.is_empty() { "GitHub didn't take the reply".to_string() } else { format!("GitHub: {}", errors.join("; ")) }));
+    }
+    Ok(())
 }
 
 fn files_from(page: &Value) -> Vec<PrFile> {
@@ -509,14 +467,10 @@ fn files_from(page: &Value) -> Vec<PrFile> {
 }
 
 /// The files the pull request changes, with their diffs.
-#[tauri::command]
-pub async fn pr_files(http: tauri::State<'_, reqwest::Client>, gh: tauri::State<'_, GitHub>, repo: String, number: u64) -> Result<Vec<PrFile>> {
-    check_pr(&repo, number)?;
-    let token = token()?;
+pub async fn files(api: &Api<'_>, repo: &str, number: u64) -> Result<Vec<PrFile>> {
     let mut files = Vec::new();
     for page in 1..=MAX_FILE_PAGES {
-        let path = format!("/repos/{repo}/pulls/{number}/files?per_page=100&page={page}");
-        let batch = files_from(&rest(&http, &gh, &token, Method::GET, &path, None).await?);
+        let batch = files_from(&api.get(&format!("/repos/{repo}/pulls/{number}/files?per_page=100&page={page}")).await?.body);
         let last = batch.len() < 100;
         files.extend(batch);
         if last {
@@ -533,21 +487,59 @@ mod tests {
     #[test]
     fn reads_a_search_into_the_list() {
         let search = json!({ "items": [
-            { "repository_url": "https://api.github.com/repos/acme/shop", "number": 412, "title": "Pin the image digest",
-              "user": { "login": "ana" }, "updated_at": "2026-11-30T10:00:00Z", "draft": false, "state": "open",
-              "html_url": "https://github.com/acme/shop/pull/412", "comments": 3, "pull_request": { "merged_at": null } },
-            { "repository_url": "https://api.github.com/repos/acme/infra", "number": 9, "title": "Old one",
+            { "repository_url": "https://git.acme.net/api/v3/repos/acme/shop", "number": 412, "title": "Pin the image digest",
+              "user": { "login": "ana" }, "updated_at": "2026-11-30T10:00:00Z", "created_at": "2026-11-29T08:00:00Z", "draft": false, "state": "open",
+              "labels": [ { "name": "bug", "color": "D73A4A" }, { "name": "odd", "color": "red;x" }, { "color": "ffffff" } ],
+              "html_url": "https://git.acme.net/acme/shop/pull/412", "comments": 3, "pull_request": { "merged_at": null } },
+            { "repository_url": "https://git.acme.net/api/v3/repos/acme/infra", "number": 9, "title": "Old one",
               "user": { "login": "bo" }, "updated_at": "2026-11-01T10:00:00Z", "state": "closed",
-              "html_url": "https://github.com/acme/infra/pull/9", "pull_request": { "merged_at": "2026-11-02T00:00:00Z" } },
+              "html_url": "https://git.acme.net/acme/infra/pull/9", "pull_request": { "merged_at": "2026-11-02T00:00:00Z" } },
             { "repository_url": "https://evil.example/repos/x/y", "number": 1, "title": "?", "html_url": "x" }
         ]});
-        let list = summaries(&search);
+        let list = summaries("c1", "https://git.acme.net/api/v3", &search);
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].repo, "acme/shop");
+        assert_eq!((list[0].connector.as_str(), list[0].repo.as_str()), ("c1", "acme/shop"));
         assert_eq!(list[0].state, "open");
         assert_eq!(list[1].state, "merged");
+        assert_eq!(list[0].created_at, "2026-11-29T08:00:00Z");
+        assert_eq!(list[0].labels, vec![Label { name: "bug".into(), color: Some("#d73a4a".into()) }, Label { name: "odd".into(), color: None }]);
+        assert!(list[1].labels.is_empty());
         assert!(tab_query("review").unwrap().contains("review-requested:@me"));
         assert!(tab_query("everything").is_err());
+    }
+
+    #[test]
+    fn reads_a_repositorys_open_pull_requests() {
+        let page = json!([
+            { "number": 409, "title": "Add a readiness probe", "user": { "login": "bo" }, "state": "open", "draft": true,
+              "created_at": "2026-11-20T08:00:00Z", "updated_at": "2026-11-30T09:00:00Z",
+              "html_url": "https://git.acme.net/acme/shop/pull/409", "labels": [ { "name": "helm", "color": "0e8a16" } ],
+              "base": { "repo": { "full_name": "acme/shop" } } },
+            { "title": "No number" }
+        ]);
+        // Asked in another case: named as GitHub names it
+        let list = pulls("c1", "Acme/Shop", &page);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].repo.as_str(), list[0].number, list[0].draft, list[0].state.as_str()), ("acme/shop", 409, true, "open"));
+        assert_eq!(list[0].labels, vec![Label { name: "helm".into(), color: Some("#0e8a16".into()) }]);
+        assert_eq!(list[0].created_at, "2026-11-20T08:00:00Z");
+    }
+
+    #[test]
+    fn asks_for_checks_under_aliases_and_reads_them_back() {
+        let prs = vec![("acme/shop".to_string(), 412), ("acme/infra".into(), 9), ("acme/shop".into(), 7)];
+        let (query, index) = checks_query(&prs);
+        assert!(query.contains(r#"r0: repository(owner: "acme", name: "shop") { p412: pullRequest(number: 412)"#), "{query}");
+        assert!(query.contains("p7: pullRequest(number: 7)") && query.contains(r#"r1: repository(owner: "acme", name: "infra")"#));
+        assert_eq!(index.len(), 3);
+        let rollup = |state: &str| json!({ "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": state } } } ] } });
+        let data = json!({
+            "r0": { "p412": rollup("FAILURE"), "p7": { "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } } },
+            "r1": { "p9": rollup("SUCCESS") }
+        });
+        let checks = checks_from(&data, &index);
+        assert_eq!(checks.len(), 2);
+        assert_eq!((checks["acme/shop#412"].as_str(), checks["acme/infra#9"].as_str()), ("FAILURE", "SUCCESS"));
     }
 
     #[test]
@@ -561,12 +553,12 @@ mod tests {
             "latestReviews": { "nodes": [ { "author": { "login": "luc" }, "state": "COMMENTED" }, { "author": { "login": "bo" }, "state": "APPROVED" } ] },
             "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] },
             "reviewThreads": { "nodes": [ {
-                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "startLine": null,
-                "comments": { "nodes": [ { "id": "C1", "databaseId": 77, "author": { "login": "bo" }, "body": "Pin it?",
+                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "originalLine": 11, "startLine": null, "diffSide": "LEFT",
+                "comments": { "nodes": [ { "id": "C1", "author": { "login": "bo" }, "body": "Pin it?",
                     "createdAt": "t", "url": "https://github.com/acme/shop/pull/412#discussion_r77", "diffHunk": "@@ -10,3 +10,3 @@" } ] }
             } ] }
         }}});
-        let pr = detail_from("acme/shop", &data, vec![]).unwrap();
+        let pr = detail_from("c1", "acme/shop", &data, vec![]).unwrap();
         assert_eq!(pr.head_sha.len(), 40);
         assert_eq!(pr.checks.as_deref(), Some("FAILURE"));
         // Asked again after reviewing: requested again
@@ -575,25 +567,33 @@ mod tests {
             Reviewer { name: "luc".into(), state: "REQUESTED".into() },
             Reviewer { name: "platform".into(), state: "REQUESTED".into() },
         ]);
-        assert_eq!(pr.threads[0].line, Some(12));
-        assert_eq!(pr.threads[0].comments[0].database_id, Some(77));
+        assert_eq!((pr.threads[0].line, pr.threads[0].side, pr.threads[0].original_line), (Some(12), Side::Old, Some(11)));
         assert_eq!(pr.threads[0].diff_hunk.as_deref(), Some("@@ -10,3 +10,3 @@"));
     }
 
     #[test]
     fn keeps_what_it_got_when_a_part_is_refused_and_fails_without_the_pull_request() {
         let partial = json!({ "repository": { "pullRequest": { "number": 1, "title": "x", "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } } } });
-        let pr = detail_from("acme/shop", &partial, vec!["Resource not accessible by personal access token".into()]).unwrap();
+        let pr = detail_from("c1", "acme/shop", &partial, vec!["Resource not accessible by personal access token".into()]).unwrap();
         assert_eq!(pr.checks, None);
         assert_eq!(pr.warnings.len(), 1);
 
         let missing = json!({ "repository": { "pullRequest": null } });
-        let e = detail_from("acme/shop", &missing, vec!["Could not resolve to a PullRequest".into()]).unwrap_err();
+        let e = detail_from("c1", "acme/shop", &missing, vec!["Could not resolve to a PullRequest".into()]).unwrap_err();
         assert!(e.message.contains("Could not resolve"));
     }
 
     #[test]
-    fn reads_files_and_says_what_permission_is_missing() {
+    fn places_review_comments_on_sides_and_ranges() {
+        let one = LineComment { path: "a.rs", line: 4, body: "x", old_line: None, old_path: None, side: Side::Old, start: None };
+        assert_eq!(review_comment(&one), json!({ "path": "a.rs", "line": 4, "side": "LEFT", "body": "x" }));
+        let range = LineComment { side: Side::New, line: 9, start: Some((7, Side::Old)), ..one };
+        let v = review_comment(&range);
+        assert_eq!((v["start_line"].as_u64(), v["start_side"].as_str(), v["side"].as_str()), (Some(7), Some("LEFT"), Some("RIGHT")));
+    }
+
+    #[test]
+    fn reads_files() {
         let files = files_from(&json!([
             { "filename": "a.rs", "status": "modified", "additions": 1, "deletions": 1, "patch": "@@ -1 +1 @@\n-a\n+b" },
             { "filename": "logo.png", "status": "added", "additions": 0, "deletions": 0 },
@@ -602,23 +602,5 @@ mod tests {
         assert_eq!(files.len(), 3);
         assert_eq!(files[1].patch, None);
         assert_eq!(files[2].previous_path.as_deref(), Some("old.rs"));
-
-        let mut headers = HeaderMap::new();
-        headers.insert("x-accepted-github-permissions", "pull_requests=read".parse().unwrap());
-        let e = refusal(StatusCode::FORBIDDEN, &headers, &json!({ "message": "Resource not accessible by personal access token" }));
-        assert!(e.message.contains("pull_requests=read"), "{}", e.message);
-        let mut limited = HeaderMap::new();
-        limited.insert("x-ratelimit-remaining", "0".parse().unwrap());
-        assert!(refusal(StatusCode::FORBIDDEN, &limited, &json!({})).message.contains("rate limit"));
-        assert_eq!(refusal(StatusCode::UNAUTHORIZED, &HeaderMap::new(), &json!({})).kind, "githubAuth");
-    }
-
-    #[test]
-    fn takes_only_plain_repository_names() {
-        assert!(check_pr("acme/shop", 1).is_ok());
-        assert!(check_pr("acme/shop", 0).is_err());
-        for bad in ["acme", "acme/", "/shop", "acme/../x", "acme/shop/x", "acme/.git", "a b/c"] {
-            assert!(check_repo(bad).is_err(), "{bad}");
-        }
     }
 }

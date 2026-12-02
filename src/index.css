@@ -196,6 +196,9 @@
     --zone-retry-tint: #12264a;
     --zone-stop: #fca5a5;
     --zone-stop-tint: #2e1414;
+    /* A drop target that is none of those: open in the browser, mark as viewed, dismiss */
+    --zone-plain: #d4d4d8;
+    --zone-plain-tint: #2a2a2f;
 }
 
 .dark {
@@ -350,6 +353,8 @@
   --add-fg: oklch(52.7% 0.154 150.069);
   --del-fg: oklch(57.7% 0.245 27.325);
   --brand: #d08850;
+  --run: #3b82f6;
+  --sel-bg: rgb(59 130 246 / 0.14);
 }
 :root.dark {
   --sev-high: oklch(70.4% 0.191 22.216);
@@ -358,6 +363,8 @@
   --ok: oklch(87.1% 0.15 154.449);
   --add-fg: oklch(87.1% 0.15 154.449);
   --del-fg: oklch(70.4% 0.191 22.216);
+  --run: #7db4ff;
+  --sel-bg: rgb(125 180 255 / 0.18);
 }
 
 /* An agent's answer, rendered from Markdown and sanitized */
@@ -411,4 +418,47 @@
 .answer td {
   border: 1px solid var(--border);
   padding: 0.2em 0.5em;
+}
+
+/* A line of the diff: a button, to comment on it. Pointing at it shows where the comment would go */
+.dl {
+  display: flex;
+  width: 100%;
+  min-width: max-content;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.dl .plus {
+  opacity: 0;
+}
+.dl:hover .plus,
+.dl:focus-visible .plus {
+  opacity: 1;
+}
+.dl:hover,
+.dl:focus-visible {
+  box-shadow: inset 3px 0 0 var(--run);
+  outline: none;
+}
+.dl[aria-pressed='true'] {
+  background: var(--sel-bg);
+  color: var(--foreground);
+  box-shadow: inset 3px 0 0 var(--run);
+}
+/* A file's diff in "All files": drawn only when near the screen, so a long pull request stays light */
+.file-block {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+/* A task list item: its checkbox stands in for the bullet */
+.answer li:has(> input[type='checkbox']) {
+  list-style: none;
+  margin-left: -1.25em;
+}
+.answer li > input[type='checkbox'] {
+  margin-right: 0.4em;
+  vertical-align: -0.1em;
 }

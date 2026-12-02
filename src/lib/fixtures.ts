@@ -1,11 +1,29 @@
 // Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
 // the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
-import type { Finding, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+import type { Connector, Draft, Finding, Fix, FixChange, NewDraft, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+
+const connectors: Connector[] = [
+  { id: 'c1', kind: 'github', name: 'GitHub', web: 'https://github.com', login: 'luc' },
+  { id: 'c2', kind: 'gitlab', name: 'Work GitLab', web: 'https://gitlab.acme.net', login: 'lmenard' },
+]
 
 const SHA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345'
 
-const list: PrSummary[] = [
+type Bare = Omit<PrSummary, 'createdAt' | 'labels' | 'checks'>
+const LABELS: Record<number, PrSummary['labels']> = {
+  412: [
+    { name: 'helm', color: '#0e8a16' },
+    { name: 'needs-digest', color: '#d73a4a' },
+  ],
+  88: [{ name: 'terraform', color: '#5319e7' }],
+  57: [
+    { name: 'helm', color: '#428bca' },
+    { name: 'memory', color: null },
+  ],
+}
+const bareList: Bare[] = [
   {
+    connector: 'c1',
     repo: 'acme/shop',
     number: 412,
     title: 'Pin the image digest in tenant values',
@@ -17,6 +35,7 @@ const list: PrSummary[] = [
     comments: 2,
   },
   {
+    connector: 'c1',
     repo: 'acme/infra',
     number: 88,
     title: 'Move the AKS node pool to Standard_D8s_v5',
@@ -27,13 +46,69 @@ const list: PrSummary[] = [
     url: 'https://github.com/acme/infra/pull/88',
     comments: 0,
   },
+  {
+    connector: 'c2',
+    repo: 'platform/charts/inference',
+    number: 57,
+    title: 'Raise the inference pods\' memory limit',
+    author: 'mina',
+    updatedAt: new Date(Date.now() - 2 * 3600_000).toISOString(),
+    draft: false,
+    state: 'open',
+    url: 'https://gitlab.acme.net/platform/charts/inference/-/merge_requests/57',
+    comments: 1,
+  },
 ]
+const full = (pr: Bare, days: number): PrSummary => ({
+  ...pr,
+  createdAt: new Date(Date.parse(pr.updatedAt) - days * 86400_000).toISOString(),
+  labels: LABELS[pr.number] ?? [],
+  // GitHub's checks are asked apart; GitLab's list doesn't give its pipeline
+  checks: null,
+})
+const list: PrSummary[] = bareList.map((pr, i) => full(pr, i + 1))
+/** What "All" adds: pull requests of the same repositories that aren't yours to review */
+const others: PrSummary[] = [
+  ['Add a readiness probe to the shop chart', 'bo', 409, 3, false],
+  ['Drop the legacy ingress', 'chen', 405, 9, false],
+  ['WIP: split values per region', 'ana', 401, 30, true],
+  ['Rotate the registry pull secret', 'dependabot', 398, 50, false],
+].map(([title, author, number, hours, draft], i) =>
+  full(
+    {
+      connector: 'c1',
+      repo: 'acme/shop',
+      number: number as number,
+      title: title as string,
+      author: author as string,
+      updatedAt: new Date(Date.now() - (hours as number) * 3600_000).toISOString(),
+      draft: draft as boolean,
+      state: 'open',
+      url: `https://github.com/acme/shop/pull/${number}`,
+      comments: i,
+    },
+    i + 2,
+  ),
+)
+const CHECK_STATES: Record<string, string> = { 'acme/shop#412': 'FAILURE', 'acme/shop#409': 'SUCCESS', 'acme/shop#405': 'PENDING', 'acme/shop#398': 'SUCCESS', 'acme/infra#88': 'SUCCESS' }
 
 const detail: PrDetail = {
+  connector: 'c1',
   repo: 'acme/shop',
   number: 412,
   title: 'Pin the image digest in tenant values',
-  body: 'Bumps the image to 1.5.0 for every tenant.',
+  body: [
+    'Bumps the image to **1.5.0** for every tenant.',
+    '',
+    '## Why',
+    '',
+    'The 1.4 line stops getting fixes next month. See [the release notes](https://github.com/acme/shop/releases).',
+    '',
+    '## To check',
+    '',
+    '- [x] `values-eu.yaml`',
+    '- [ ] `values-us.yaml`',
+  ].join('\n'),
   url: 'https://github.com/acme/shop/pull/412',
   state: 'OPEN',
   draft: false,
@@ -58,6 +133,8 @@ const detail: PrDetail = {
       id: 'T_1',
       path: 'charts/shop/values-eu.yaml',
       line: 12,
+      side: 'new',
+      originalLine: 12,
       startLine: null,
       resolved: false,
       outdated: false,
@@ -65,13 +142,46 @@ const detail: PrDetail = {
       comments: [
         {
           id: 'C_1',
-          databaseId: 1,
           author: 'bo',
           body: 'Shouldn\'t this be `Always` for a `latest`-style tag?',
-          createdAt: new Date().toISOString(),
+          createdAt: new Date(Date.now() - 3600_000).toISOString(),
           url: 'https://github.com/acme/shop/pull/412#discussion_r1',
         },
+        {
+          id: 'C_2',
+          author: 'ana',
+          body: 'The tag is fixed, so `IfNotPresent` saves a pull on every restart.',
+          createdAt: new Date(Date.now() - 1800_000).toISOString(),
+          url: 'https://github.com/acme/shop/pull/412#discussion_r2',
+        },
       ],
+    },
+    {
+      id: 'T_2',
+      path: 'charts/shop/values-eu.yaml',
+      line: 10,
+      side: 'new',
+      originalLine: 10,
+      startLine: null,
+      resolved: true,
+      outdated: false,
+      diffHunk: null,
+      comments: [
+        { id: 'C_3', author: 'chen', body: 'Is this the right registry?', createdAt: new Date(Date.now() - 7200_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r3' },
+        { id: 'C_4', author: 'ana', body: 'Yes, ghcr since the move.', createdAt: new Date(Date.now() - 7000_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r4' },
+      ],
+    },
+    {
+      id: 'T_3',
+      path: 'charts/shop/values-us.yaml',
+      line: null,
+      side: 'new',
+      originalLine: 7,
+      startLine: null,
+      resolved: false,
+      outdated: true,
+      diffHunk: null,
+      comments: [{ id: 'C_5', author: 'bo', body: 'This block was duplicated from the EU file.', createdAt: new Date(Date.now() - 86400_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r5' }],
     },
   ],
   warnings: [],
@@ -142,6 +252,7 @@ const run: Run = {
   startedAt: new Date(Date.now() - 600_000).toISOString(),
   endedAt: new Date(Date.now() - 300_000).toISOString(),
   startedBy: 'Difflet: luc',
+  request: null,
   pullRequest: { headSha: SHA },
   jobs: [
     { id: 'a1', stepId: 'code_review', kind: 'agent', state: 'done', output: null, error: null, costUsd: 0.31, superseded: false, scope: '' },
@@ -176,9 +287,12 @@ tag: 1.5.0@sha256:<digest>
 \`\`\``
 
 const questions = new Map<string, { q: Question; started: number }>()
+const drafts: Draft[] = []
+const viewed = new Map<string, string>()
+let nextDraft = 1
 const asked = new Map<string, string>()
 const dismissed = new Map<string, string | null>()
-const repos = [{ repo: 'acme/shop', folder: 'C:\\src\\shop' }]
+const repos = [{ connector: 'c1', repo: 'acme/shop', folder: 'C:\\src\\shop' }]
 
 function grow(entry: { q: Question; started: number }): Question {
   const last = entry.q.turns[entry.q.turns.length - 1]
@@ -192,43 +306,229 @@ function grow(entry: { q: Question; started: number }): Question {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** How many times each command was called, for the checks that drive this in a browser */
+const calls: Record<string, number> = {}
+;(globalThis as { __fixtureCalls?: Record<string, number> }).__fixtureCalls = calls
+/** The reviews started here, by pull request: they are running */
+const started = new Map<string, Run>()
+
+const param = (name: string) => new URLSearchParams(globalThis.location?.search ?? '').get(name)
+
+/** The fix on a pull request, with when it started: its run works, then waits for an approval, then is done */
+const fixes = new Map<string, { fix: Fix; started: number; number: number; stopped: boolean }>()
+const NEW_SHA = '9a41c9e2b7d4e5f60718293a4b5c6d7e8f901234'
+const FIX_CHANGE: FixChange = {
+  files: [
+    { path: 'charts/shop/values-eu.yaml', status: 'modified', additions: 1, deletions: 1 },
+    { path: 'charts/shop/DIGESTS.md', status: 'added', additions: 2, deletions: 0 },
+  ],
+  patch: [
+    'diff --git a/charts/shop/values-eu.yaml b/charts/shop/values-eu.yaml',
+    'index 3f9c2a1..9a41c9e 100644',
+    '--- a/charts/shop/values-eu.yaml',
+    '+++ b/charts/shop/values-eu.yaml',
+    '@@ -10,3 +10,3 @@ image:',
+    '   repository: ghcr.io/acme/shop',
+    '-  tag: 1.5.0',
+    '+  tag: 1.5.0@sha256:3f2a9c',
+    '   pullPolicy: IfNotPresent',
+    'diff --git a/charts/shop/DIGESTS.md b/charts/shop/DIGESTS.md',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/charts/shop/DIGESTS.md',
+    '@@ -0,0 +1,2 @@',
+    '+# Digests',
+    '+1.5.0 is sha256:3f2a9c',
+  ].join('\n'),
+  cut: false,
+  committed: false,
+  mark: 'm1',
+  blocked: null,
+}
+
+function fixRun(entry: { fix: Fix; started: number; number: number; stopped: boolean }): Run {
+  const age = Date.now() - entry.started
+  // Long enough in each state to be seen between two polls of the runs
+  const state = entry.stopped ? 'cancelled' : age < 1500 ? 'running' : age < 6500 ? 'waiting' : 'passed'
+  const done = state === 'passed'
+  return {
+    id: entry.fix.runId!,
+    workflowName: 'Fix on a pull request',
+    number: entry.number,
+    state,
+    startedAt: new Date(entry.started).toISOString(),
+    endedAt: done || entry.stopped ? new Date().toISOString() : null,
+    startedBy: 'Difflet: luc',
+    request: 'Fix this review finding.',
+    pullRequest: { headSha: SHA },
+    jobs: [
+      {
+        id: `${entry.fix.runId}-j`,
+        stepId: 'fix',
+        kind: 'agent',
+        state: done ? 'done' : entry.stopped ? 'stopped' : state,
+        output: done ? 'Pinned the tag to its digest in `values-eu.yaml`, and noted the digest in `DIGESTS.md`.' : null,
+        error: null,
+        costUsd: 0.12,
+        superseded: false,
+        scope: '',
+      },
+    ],
+    approvals: state === 'waiting' ? [{ id: 'ap1', kind: 'tool', summary: 'Edit charts/shop/values-eu.yaml' }] : [],
+    findingCount: 0,
+    costUsd: 0.12,
+  }
+}
+
 export async function answer(command: string, args: Record<string, unknown>): Promise<unknown> {
+  calls[command] = (calls[command] ?? 0) + 1
   await wait(150)
   switch (command) {
-    case 'github_session':
-    case 'github_sign_in':
-      return { login: 'luc', name: 'Luc', avatarUrl: null }
-    case 'pr_list':
-      return args.tab === 'review' ? list : args.tab === 'mine' ? [] : list.slice(1)
-    case 'pr_detail':
-      return args.number === 412 ? detail : { ...detail, ...list[1], state: 'OPEN', threads: [], checks: null, reviewers: [] }
+    case 'connectors_list':
+      return connectors
+    case 'connector_add':
+      return connectors[0]
+    case 'pr_list': {
+      const repos = (args.repos ?? {}) as Record<string, string[]>
+      const followed = (pr: PrSummary) => (repos[pr.connector] ?? []).includes(pr.repo)
+      const items = args.tab === 'review' ? list : args.tab === 'mine' ? [] : args.tab === 'all' ? [...list, ...others].filter(followed) : list.slice(1)
+      return connectors.map((c) => {
+        const mine = items.filter((pr) => pr.connector === c.id)
+        return { connector: c.id, items: mine, total: mine.length, cut: false, warnings: [], error: null }
+      })
+    }
+    case 'pr_checks':
+      return Object.fromEntries((args.prs as { repo: string; number: number }[]).map((p) => [`${p.repo}#${p.number}`, CHECK_STATES[`${p.repo}#${p.number}`]]).filter(([, state]) => state))
+    case 'pr_detail': {
+      // A copy: a reply added to it later must read as a change
+      // `?fork=1`: as if it came from a fork
+      if (args.number === 412) return { ...structuredClone(detail), crossRepository: param('fork') === '1' }
+      const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
+      return { ...detail, ...pr, state: 'OPEN', threads: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
+    }
     case 'pr_files':
+      // A long pull request, to see that "All files" stays light
+      if (args.number === 88) {
+        return Array.from({ length: 300 }, (_, i) => ({
+          path: `clusters/tenant-${String(i).padStart(3, '0')}/values.yaml`,
+          previousPath: null,
+          status: 'modified',
+          additions: 2,
+          deletions: 1,
+          patch: ['@@ -10,4 +10,5 @@ image:', '   repository: ghcr.io/acme/shop', '-  tag: 1.4.2', '+  tag: 1.5.0', `+  tenant: t${i}`, '   resources: {}'].join('\n'),
+        }))
+      }
       return files
     case 'repos_list':
       return repos
     case 'repo_link':
-      return { repo: args.repo, folder: args.folder }
+      return { connector: args.connector, repo: args.repo, folder: args.folder }
     case 'item_questions':
       return Object.fromEntries(asked)
+    case 'item_question_forget':
+      asked.delete(String(args.item))
+      return null
+    case 'viewed_files':
+      return Object.fromEntries(viewed)
+    case 'set_viewed':
+      if (args.mark) viewed.set(String(args.path), String(args.mark))
+      else viewed.delete(String(args.path))
+      return null
     case 'dismissed_findings':
       return Object.fromEntries(dismissed)
     case 'dismiss_finding':
       if (args.undo) dismissed.delete(String(args.finding))
       else dismissed.set(String(args.finding), (args.reason as string | null) ?? null)
       return null
+    case 'drafts_list':
+      return structuredClone(drafts)
+    case 'draft_add': {
+      const d: Draft = { id: nextDraft++, oldLine: null, oldPath: null, side: 'new', startLine: null, startSide: null, ...(args.draft as NewDraft) }
+      drafts.push(d)
+      return d
+    }
+    case 'draft_update': {
+      const d = drafts.find((x) => x.id === args.id)
+      if (d) d.body = String(args.body)
+      return null
+    }
+    case 'draft_remove': {
+      const at = drafts.findIndex((x) => x.id === args.id)
+      if (at >= 0) drafts.splice(at, 1)
+      return null
+    }
+    case 'review_submit': {
+      const only = (args.review as { only: number[] }).only
+      const n = drafts.filter((d) => only.includes(d.id)).length
+      for (const id of only) {
+        const at = drafts.findIndex((d) => d.id === id)
+        if (at >= 0) drafts.splice(at, 1)
+      }
+      return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
+    }
+    case 'thread_reply': {
+      const thread = detail.threads.find((t) => t.id === args.thread)
+      if (!thread) throw { kind: 'forge', message: 'No such thread' }
+      thread.comments.push({ id: `C_r${thread.comments.length}`, author: 'luc', body: String(args.body), createdAt: new Date().toISOString(), url: thread.comments[0]?.url ?? '' })
+      return null
+    }
     case 'settings':
       return { reviewWorkflow: 'review-a-pull-request' }
     case 'sprocket_session':
+      // `?sprocket=off` shows the app as it is without Sprocket
+      if (param('sprocket') === 'off') return null
+      return { address: 'http://127.0.0.1:47821', reachable: true, version: '0.9.0', agentsReady: true, message: null }
     case 'sprocket_sign_in':
       return { address: 'http://127.0.0.1:47821', reachable: true, version: '0.9.0', agentsReady: true, message: null }
     case 'sprocket_workflows':
-      return [{ id: 'review-a-pull-request', name: 'Review a pull request', description: 'Reviews for bugs and security holes.' }]
-    case 'sprocket_runs':
-      return args.number === 412 ? [run] : []
+      // `?fix=off`: a Sprocket with no workflow for Fix
+      return [
+        { id: 'review-a-pull-request', name: 'Review a pull request', description: 'Reviews for bugs and security holes.', forRequests: false },
+        ...(param('fix') === 'off' ? [] : [{ id: 'fix-a-pull-request', name: 'Fix on a pull request', description: 'Fixes what you ask in the checkout.', forRequests: true }]),
+      ]
+    case 'sprocket_runs': {
+      const now = started.get(`${args.repo}#${args.number}`)
+      const fixing = fixes.get(`${args.repo}#${args.number}`)
+      return [...(fixing ? [fixRun(fixing)] : []), ...(now ? [now] : []), ...(args.number === 412 ? [run] : [])]
+    }
+    case 'sprocket_cancel_run': {
+      for (const entry of fixes.values()) if (entry.fix.runId === args.runId) entry.stopped = true
+      return null
+    }
+    case 'fix_get':
+      return fixes.get(`${args.repo}#${args.number}`)?.fix ?? null
+    case 'fix_start': {
+      const asked = args.fix as { pullRequest: { repo: string; number: number }; item: string; title: string }
+      const key = `${asked.pullRequest.repo}#${asked.pullRequest.number}`
+      if (fixes.has(key)) throw { kind: 'fixPending', message: 'A fix is already going or waiting on this pull request: push or discard it first' }
+      const entry = { fix: { runId: `f${140 + fixes.size}`, baseSha: SHA, item: asked.item, title: asked.title, at: new Date().toISOString() }, started: Date.now(), number: 140 + fixes.size, stopped: false }
+      fixes.set(key, entry)
+      return fixRun(entry)
+    }
+    case 'fix_change':
+      // `?fix=empty`: an agent that changed nothing; `?fix=binary`: one whose change can't be shown whole
+      if (param('fix') === 'empty') return { files: [], patch: '', cut: false, committed: false, mark: 'm0', blocked: null }
+      if (param('fix') === 'binary') return { ...FIX_CHANGE, blocked: "It has content that isn't text, which can't be shown here." }
+      return FIX_CHANGE
+    case 'fix_push': {
+      if (args.mark !== FIX_CHANGE.mark) throw { kind: 'changed', message: 'The change is no longer the one shown: read it again before pushing' }
+      fixes.delete(`${args.repo}#${args.number}`)
+      // The pull request has the new commit
+      detail.headSha = NEW_SHA
+      return { sha: NEW_SHA, branch: detail.headRef }
+    }
+    case 'fix_discard':
+      fixes.delete(`${args.repo}#${args.number}`)
+      return null
     case 'sprocket_findings':
       return findings
-    case 'sprocket_start_review':
-      return { ...run, id: 'r132', number: 132, state: 'running', findingCount: 0 }
+    case 'sprocket_start_review': {
+      const review = args.review as { pullRequest: { repo: string; number: number } }
+      if (fixes.has(`${review.pullRequest.repo}#${review.pullRequest.number}`)) throw { kind: 'fixPending', message: 'A fix is going or waiting on this pull request: push or discard it first' }
+      const now: Run = { ...run, id: `r${132 + started.size}`, number: 132 + started.size, state: 'running', endedAt: null, findingCount: 0 }
+      started.set(`${review.pullRequest.repo}#${review.pullRequest.number}`, now)
+      return now
+    }
     case 'sprocket_ask': {
       const ask = args.ask as { item: string; agentType: string; question: string; fromJob: string | null }
       const id = `q${questions.size + 1}`

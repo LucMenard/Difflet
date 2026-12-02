@@ -19,15 +19,49 @@ export function messageOf(e: unknown): string {
   return String(e)
 }
 
-export interface GitHubUser {
+export type ConnectorKind = 'github' | 'gitlab'
+
+/** One account on one code host; its token stays on the Rust side */
+export interface Connector {
+  id: string
+  kind: ConnectorKind
+  name: string
+  /** The host's web address: `https://github.com`, `https://gitlab.example.com` */
+  web: string
   login: string
-  name: string | null
-  avatarUrl: string | null
 }
 
-export type ListTab = 'review' | 'mine' | 'done'
+/** A pull request (a merge request on GitLab), wherever it lives */
+export interface PrId {
+  connector: string
+  repo: string
+  number: number
+}
+
+/** One connector's part of a list tab, or why it couldn't be read */
+export interface ListPart {
+  connector: string
+  items: PrSummary[]
+  /** How many the host says there are, when it says */
+  total: number
+  /** The host has more than `items`: the list was cut */
+  cut: boolean
+  /** What couldn't be read, the rest being there (a repository, a page) */
+  warnings: string[]
+  error: AppError | null
+}
+
+/** `all`: every open pull request of the repositories you follow */
+export type ListTab = 'review' | 'mine' | 'all' | 'done'
+
+/** A label (a tag) on a pull request; its colour is `#rrggbb` or none */
+export interface Label {
+  name: string
+  color: string | null
+}
 
 export interface PrSummary {
+  connector: string
   repo: string
   number: number
   title: string
@@ -37,6 +71,10 @@ export interface PrSummary {
   state: 'open' | 'closed' | 'merged'
   url: string
   comments: number
+  createdAt: string
+  labels: Label[]
+  /** The checks, when the list itself says (GitLab's pipeline); GitHub's are asked apart */
+  checks: string | null
 }
 
 export interface Reviewer {
@@ -46,7 +84,6 @@ export interface Reviewer {
 
 export interface ThreadComment {
   id: string
-  databaseId: number | null
   author: string | null
   body: string
   createdAt: string
@@ -57,6 +94,10 @@ export interface Thread {
   id: string
   path: string
   line: number | null
+  /** Which version `line` counts in: the base's for a thread on a removed line */
+  side: Side
+  /** The line it was left on, for a thread whose line is no longer in the diff */
+  originalLine: number | null
   startLine: number | null
   resolved: boolean
   outdated: boolean
@@ -65,6 +106,7 @@ export interface Thread {
 }
 
 export interface PrDetail {
+  connector: string
   repo: string
   number: number
   title: string
@@ -98,7 +140,44 @@ export interface PrFile {
   patch: string | null
 }
 
+/** A comment of your review, not sent yet: on a line of the pull request's version, or on none */
+export interface Draft {
+  id: number
+  path: string | null
+  line: number | null
+  body: string
+  /** The finding it was posted from */
+  finding: string | null
+  /** The same line in the base version, for an unchanged line */
+  oldLine: number | null
+  /** The file's base path, when it was renamed */
+  oldPath: string | null
+  /** Which version `line` counts in: the pull request's, or the base's for a removed line */
+  side: Side
+  /** The first line of a range that ends at `line`, and its side */
+  startLine: number | null
+  startSide: Side | null
+}
+
+/** A side of the diff: the pull request's version, or the base's (removed lines) */
+export type Side = 'new' | 'old'
+
+/** What went: on GitLab a send can stop halfway, and what went is not sent again */
+export interface Sent {
+  comments: number
+  textSent: boolean
+  verdictSent: boolean
+  url: string | null
+  failed: string | null
+}
+
+export type NewDraft = Pick<Draft, 'path' | 'line' | 'body' | 'finding'> &
+  Partial<Pick<Draft, 'oldLine' | 'oldPath' | 'side' | 'startLine' | 'startSide'>>
+
+export type Verdict = 'comment' | 'requestChanges' | 'approve'
+
 export interface RepoFolder {
+  connector: string
   repo: string
   folder: string
 }
@@ -115,6 +194,8 @@ export interface Workflow {
   id: string
   name: string
   description: string | null
+  /** It runs what it is asked: on a pull request, that is what Fix starts, and never a review */
+  forRequests?: boolean
 }
 
 export type Severity = 'high' | 'medium' | 'low'
@@ -161,11 +242,52 @@ export interface Run {
   startedAt: string
   endedAt: string | null
   startedBy: string
+  /** What it was asked in words: set on a fix, never on a review */
+  request: string | null
   pullRequest: { headSha: string } | null
   jobs: Job[]
   approvals: Approval[]
   findingCount: number
   costUsd: number
+}
+
+/** A fix on a pull request: an agent changing its checkout, or its change waiting to be pushed or discarded */
+export interface Fix {
+  /** Sprocket's run; none when it never started */
+  runId: string | null
+  /** The commit the checkout was at when it started */
+  baseSha: string
+  /** What it fixes: `finding:12`, `thread:<id>` */
+  item: string
+  title: string
+  at: string
+}
+
+export interface ChangedFile {
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  /** None for a file that isn't text */
+  additions: number | null
+  deletions: number | null
+}
+
+/** What a fix changed in the checkout */
+export interface FixChange {
+  files: ChangedFile[]
+  /** A unified diff, cut when very long */
+  patch: string
+  cut: boolean
+  /** The agent made commits of its own: what is pushed is still one commit of yours */
+  committed: boolean
+  /** Stands for the whole change: pushing takes only the one shown */
+  mark: string
+  /** Why it can't be pushed from here: it can't be shown whole (content that isn't text, a submodule, too long) */
+  blocked: string | null
+}
+
+export interface Pushed {
+  sha: string
+  branch: string
 }
 
 export interface QuestionTurn {
@@ -188,6 +310,7 @@ export interface Question {
 
 /** The pull request as Sprocket takes it */
 export interface PrRef {
+  connector: string
   repo: string
   number: number
   title: string
@@ -214,30 +337,46 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const api = {
-  githubSignIn: (token: string) => call<GitHubUser>('github_sign_in', { token }),
-  githubSession: () => call<GitHubUser | null>('github_session'),
-  githubSignOut: () => call<void>('github_sign_out'),
-  prList: (tab: ListTab) => call<PrSummary[]>('pr_list', { tab }),
-  prDetail: (repo: string, number: number) => call<PrDetail>('pr_detail', { repo, number }),
-  prFiles: (repo: string, number: number) => call<PrFile[]>('pr_files', { repo, number }),
+  connectors: () => call<Connector[]>('connectors_list'),
+  connectorAdd: (connector: { kind: ConnectorKind; name: string | null; address: string | null; token: string }) =>
+    call<Connector>('connector_add', { connector }),
+  connectorSetToken: (id: string, token: string) => call<Connector>('connector_set_token', { id, token }),
+  connectorRemove: (id: string) => call<void>('connector_remove', { id }),
+  /** `repos`, for `all`: the repositories to list, per connector */
+  prList: (tab: ListTab, repos?: Record<string, string[]>) => call<ListPart[]>('pr_list', { tab, repos: repos ?? null }),
+  /** The checks (CI) of pull requests of one connector, by `repo#number`; none for one without checks */
+  prChecks: (connector: string, prs: { repo: string; number: number }[]) => call<Record<string, string>>('pr_checks', { connector, prs }),
+  prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
+  prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
+
+  drafts: (id: PrId) => call<Draft[]>('drafts_list', { ...id }),
+  draftAdd: (id: PrId, draft: NewDraft) => call<Draft>('draft_add', { ...id, draft }),
+  draftUpdate: (id: PrId, draftId: number, body: string) => call<void>('draft_update', { ...id, id: draftId, body }),
+  draftRemove: (id: PrId, draftId: number) => call<void>('draft_remove', { ...id, id: draftId }),
+  reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[]; only: number[] }) =>
+    call<Sent>('review_submit', { ...id, review }),
+  threadReply: (id: PrId, thread: string, body: string) => call<void>('thread_reply', { ...id, thread, body }),
 
   reposList: () => call<RepoFolder[]>('repos_list'),
-  repoLink: (repo: string, folder: string) => call<RepoFolder>('repo_link', { repo, folder }),
-  repoUnlink: (repo: string) => call<void>('repo_unlink', { repo }),
+  repoLink: (connector: string, repo: string, folder: string) => call<RepoFolder>('repo_link', { connector, repo, folder }),
+  repoUnlink: (connector: string, repo: string) => call<void>('repo_unlink', { connector, repo }),
 
-  itemQuestions: (repo: string, number: number) => call<Record<string, string>>('item_questions', { repo, number }),
-  dismissedFindings: (repo: string, number: number) =>
-    call<Record<string, string | null>>('dismissed_findings', { repo, number }),
-  dismissFinding: (repo: string, number: number, finding: string, reason: string | null, undo: boolean) =>
-    call<void>('dismiss_finding', { repo, number, finding, reason, undo }),
+  itemQuestions: (id: PrId) => call<Record<string, string>>('item_questions', { ...id }),
+  itemQuestionForget: (id: PrId, item: string) => call<void>('item_question_forget', { ...id, item }),
+  /** The files you marked as viewed, with the mark of the diff you viewed (kept in Difflet only) */
+  viewedFiles: (id: PrId) => call<Record<string, string>>('viewed_files', { ...id }),
+  setViewed: (id: PrId, path: string, mark: string | null) => call<void>('set_viewed', { ...id, path, mark }),
+  dismissedFindings: (id: PrId) => call<Record<string, string | null>>('dismissed_findings', { ...id }),
+  dismissFinding: (id: PrId, finding: string, reason: string | null, undo: boolean) =>
+    call<void>('dismiss_finding', { ...id, finding, reason, undo }),
   settings: () => call<Record<string, string>>('settings'),
-  setSetting: (key: 'reviewWorkflow' | 'explainAgent', value: string | null) => call<void>('set_setting', { key, value }),
+  setSetting: (key: 'reviewWorkflow' | 'explainAgent' | 'fixWorkflow', value: string | null) => call<void>('set_setting', { key, value }),
 
   sprocketSignIn: (address: string, token: string | null) => call<SprocketSession>('sprocket_sign_in', { address, token }),
   sprocketSession: () => call<SprocketSession | null>('sprocket_session'),
   sprocketSignOut: () => call<void>('sprocket_sign_out'),
   workflows: () => call<Workflow[]>('sprocket_workflows'),
-  runs: (repo: string, number: number) => call<Run[]>('sprocket_runs', { repo, number }),
+  runs: (id: PrId) => call<Run[]>('sprocket_runs', { ...id }),
   findings: (runId: string) => call<Finding[]>('sprocket_findings', { runId }),
   startReview: (workflow: string, pullRequest: PrRef, startedBy: string, busy: boolean) =>
     call<Run>('sprocket_start_review', { review: { workflow, pullRequest, startedBy, busy } }),
@@ -247,4 +386,12 @@ export const api = {
   question: (id: string) => call<Question>('sprocket_question', { id }),
   followUp: (id: string, question: string) => call<Question>('sprocket_follow_up', { id, question }),
   cancelQuestion: (id: string) => call<Question>('sprocket_cancel_question', { id }),
+
+  fix: (id: PrId) => call<Fix | null>('fix_get', { ...id }),
+  /** Starts an agent on the checkout; `request` is what it is asked, `item` and `title` what is fixed */
+  fixStart: (fix: { workflow: string; pullRequest: PrRef; startedBy: string; item: string; title: string; request: string }) => call<Run>('fix_start', { fix }),
+  fixChange: (id: PrId) => call<FixChange>('fix_change', { ...id }),
+  /** Commits the change shown (`mark`) and pushes it to the pull request's branch */
+  fixPush: (id: PrId, message: string, mark: string) => call<Pushed>('fix_push', { ...id, message, mark }),
+  fixDiscard: (id: PrId) => call<void>('fix_discard', { ...id }),
 }
