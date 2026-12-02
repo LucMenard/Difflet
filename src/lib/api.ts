@@ -96,6 +96,8 @@ export interface Thread {
   line: number | null
   /** Which version `line` counts in: the base's for a thread on a removed line */
   side: Side
+  /** The line it was left on, for a thread whose line is no longer in the diff */
+  originalLine: number | null
   startLine: number | null
   resolved: boolean
   outdated: boolean

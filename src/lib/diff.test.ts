@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { excerpt, hunkOf, markOf, oldLineOf, parsePatch, placeOf, rowAt, showsLine } from './diff.ts'
+import { excerpt, hunkOf, markOf, oldLineOf, parsePatch, placeOf, rowAt, rowShowing, showsLine } from './diff.ts'
 
 const PATCH = [
   '@@ -10,4 +10,5 @@ image:',
@@ -48,6 +48,12 @@ test('places comments on each side and keeps ranges in a hunk', () => {
   assert.equal(rowAt(rows, 'old', 11), 2)
   assert.equal(rowAt(rows, 'new', 11), 3)
   assert.equal(rowAt(rows, 'old', 10), -1)
+  // A thread can sit on the base side of an unchanged line: it shows under that line
+  assert.equal(rowShowing(rows, 'old', 10), rowAt(rows, 'new', 10))
+  assert.equal(rowShowing(rows, 'old', 11), 2)
+  assert.equal(rowShowing(rows, 'new', 11), 3)
+  assert.equal(rowShowing(rows, 'old', 99), -1)
+  assert.equal(rowShowing(rows, 'new', 99), -1)
   assert.equal(hunkOf(rows, 4), 0)
   assert.equal(hunkOf(rows, 8), 6)
   assert.match(markOf(PATCH), /^[a-z0-9]+$/)

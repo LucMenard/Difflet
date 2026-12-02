@@ -124,13 +124,18 @@ The screens follow the canvas:
 2. **The PR pane** (reworked on the canvas's second version):
    - the header: title, branch, *Review with Sprocket*, *Open in the browser*, *Refresh*, then two tabs;
    - **Overview**: the fields (author, checks, size, reviewers), **Agent review** (the run's steps as chips, the
-     summary, the findings with *Explain*, *Post* and *Dismiss*) and **Threads** (people's open review threads, with
-     *Explain* and *Reply*);
+     summary, the findings with *Explain*, *Post* and *Dismiss*) and **Threads** (people's review threads in full, the resolved ones on
+     request, with *Explain* and *Reply*);
    - **Files**: the file list, then *One file* or *All files* (each file folds, and has a *Viewed* box). A line of
      the diff is a button: a click selects it, Shift+click selects a range within its hunk, removed lines included,
      and a comment box opens under the last line with *Suggest a change*, *Ask Reviewer about this* and *Add comment*.
      Under a line sit the agent's findings (*Publish*, *Talk about this*, *Dismiss*), people's threads, your pending
-     comments (*Edit*, *Delete*) and the agent's answer to you (*Turn into comment*, *Ask more*, *Hide*);
+     comments (*Edit*, *Delete*) and the agent's answer to you (*Turn into comment*, *Ask more*, *Hide*).
+     A thread is the same card as in the Overview (`ThreadCard`): every comment, *Explain*, *Reply*; a resolved one
+     starts folded. A thread on the base side of an unchanged line sits under that line. A thread with no line in
+     this diff (GitHub gives an outdated thread no line; GitLab keeps the old number, which would point at other
+     code, so an outdated thread is never placed by it) goes in a group at the top of its file, with the line it
+     was left on when the host says it (`originalLine`, GitHub only, not asked from an older Enterprise server);
    - **Your review**, under both tabs: the count of comments ready, then *Comment…*, *Request changes…* or
      *Approve…*, which open the submit dialog (verdict, summary, your comments each ticked or not).
 
@@ -279,7 +284,7 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 | GitHub | GraphQL `pullRequest.reviewThreads`, `statusCheckRollup` if needed | Threads, resolved or not; checks |
 | GitHub | GraphQL `markFileAsViewed`, `unmarkFileAsViewed` | The *Viewed* mark |
 | GitHub | `POST /repos/{o}/{r}/pulls/{n}/reviews` with `event` and `comments` | Your review, in one call |
-| GitHub | `POST .../comments/{id}/replies` | Reply on a thread |
+| GitHub | GraphQL `addPullRequestReviewThreadReply` | Reply on a thread |
 | Sprocket | `GET /v1/health`, `GET /v1/workflows?for=pr` | Sign-in, the workflow menu |
 | Sprocket | `POST /v1/runs`, `GET /v1/runs?pr=`, `GET /v1/runs/{id}/findings` | Review |
 | Sprocket | `POST /v1/runs/{id}/cancel`, `POST /v1/jobs/{id}/retry`, `POST /v1/runs/{id}/show` | Run actions, "Open in Sprocket" |

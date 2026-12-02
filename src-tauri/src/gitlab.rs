@@ -220,6 +220,8 @@ fn threads_of(discussions: &[Value], head_sha: &str) -> Vec<Thread> {
                 path,
                 line,
                 side,
+                // GitLab keeps the line a thread was left on: it is `line` itself
+                original_line: None,
                 start_line: position["line_range"]["start"]["new_line"].as_u64().filter(|start| Some(*start) != line),
                 resolved: !resolvable.is_empty() && resolvable.iter().all(|n| n["resolved"].as_bool().unwrap_or(false)),
                 // Left on an older version of the merge request: GitLab keeps the line it was on then

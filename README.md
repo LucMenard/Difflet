@@ -16,6 +16,9 @@ and [docs/adr](docs/adr).
   - *Overview*: its fields and checks, the agents' review, the open review threads;
   - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in Difflet only: it doesn't change the
     host's own; a file that changes is to view again).
+- **Review threads**: what people said shows in full, in the Overview and under its line in the diff, with *Reply*
+  right there. A resolved thread starts folded. A thread whose line the diff no longer shows (left on an older
+  version, or on the file as a whole) is listed at the top of its file. Each file says how many threads are open.
 - **Commenting on the diff**: click a line, or Shift+click a second one for a range within a hunk, removed lines
   included. *Suggest a change* starts from the selected lines. Comments stay drafts, shown under their lines, which you
   edit or delete.

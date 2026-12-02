@@ -134,6 +134,7 @@ const detail: PrDetail = {
       path: 'charts/shop/values-eu.yaml',
       line: 12,
       side: 'new',
+      originalLine: 12,
       startLine: null,
       resolved: false,
       outdated: false,
@@ -143,10 +144,44 @@ const detail: PrDetail = {
           id: 'C_1',
           author: 'bo',
           body: 'Shouldn\'t this be `Always` for a `latest`-style tag?',
-          createdAt: new Date().toISOString(),
+          createdAt: new Date(Date.now() - 3600_000).toISOString(),
           url: 'https://github.com/acme/shop/pull/412#discussion_r1',
         },
+        {
+          id: 'C_2',
+          author: 'ana',
+          body: 'The tag is fixed, so `IfNotPresent` saves a pull on every restart.',
+          createdAt: new Date(Date.now() - 1800_000).toISOString(),
+          url: 'https://github.com/acme/shop/pull/412#discussion_r2',
+        },
       ],
+    },
+    {
+      id: 'T_2',
+      path: 'charts/shop/values-eu.yaml',
+      line: 10,
+      side: 'new',
+      originalLine: 10,
+      startLine: null,
+      resolved: true,
+      outdated: false,
+      diffHunk: null,
+      comments: [
+        { id: 'C_3', author: 'chen', body: 'Is this the right registry?', createdAt: new Date(Date.now() - 7200_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r3' },
+        { id: 'C_4', author: 'ana', body: 'Yes, ghcr since the move.', createdAt: new Date(Date.now() - 7000_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r4' },
+      ],
+    },
+    {
+      id: 'T_3',
+      path: 'charts/shop/values-us.yaml',
+      line: null,
+      side: 'new',
+      originalLine: 7,
+      startLine: null,
+      resolved: false,
+      outdated: true,
+      diffHunk: null,
+      comments: [{ id: 'C_5', author: 'bo', body: 'This block was duplicated from the EU file.', createdAt: new Date(Date.now() - 86400_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r5' }],
     },
   ],
   warnings: [],
@@ -289,7 +324,8 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'pr_checks':
       return Object.fromEntries((args.prs as { repo: string; number: number }[]).map((p) => [`${p.repo}#${p.number}`, CHECK_STATES[`${p.repo}#${p.number}`]]).filter(([, state]) => state))
     case 'pr_detail': {
-      if (args.number === 412) return detail
+      // A copy: a reply added to it later must read as a change
+      if (args.number === 412) return structuredClone(detail)
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
       return { ...detail, ...pr, state: 'OPEN', threads: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
     }
@@ -353,8 +389,12 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       }
       return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
     }
-    case 'thread_reply':
+    case 'thread_reply': {
+      const thread = detail.threads.find((t) => t.id === args.thread)
+      if (!thread) throw { kind: 'forge', message: 'No such thread' }
+      thread.comments.push({ id: `C_r${thread.comments.length}`, author: 'luc', body: String(args.body), createdAt: new Date().toISOString(), url: thread.comments[0]?.url ?? '' })
       return null
+    }
     case 'settings':
       return { reviewWorkflow: 'review-a-pull-request' }
     case 'sprocket_session':

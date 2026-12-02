@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, MessageCircleQuestion } from 'lucide-react'
+import { ChevronDown, ChevronRight, MessageCircleQuestion, MessageSquare } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Resizer } from '@/components/Resizer'
 import { Spinner } from '@/components/Spinner'
@@ -31,6 +31,17 @@ function Stat({ file }: { file: PrFile }) {
   return (
     <span className="shrink-0 text-xs text-muted-foreground">
       <span className="text-[var(--add-fg)]">+{file.additions}</span> <span className="text-[var(--del-fg)]">−{file.deletions}</span>
+    </span>
+  )
+}
+
+/** How many open threads a file has */
+function ThreadCount({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground" title={`${count} open thread${count === 1 ? '' : 's'}`}>
+      <MessageSquare className="size-3" aria-hidden />
+      <span aria-label={`${count} open thread${count === 1 ? '' : 's'}`}>{count}</span>
     </span>
   )
 }
@@ -93,6 +104,13 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
     return by
   }, [asked.data, ready])
   const noAnswers = useMemo(() => new Map<number, string>(), [])
+
+  // How many open threads each file has, wherever they sit in it
+  const openThreads = useMemo(() => {
+    const by = new Map<string, number>()
+    for (const t of pr.threads) if (!t.resolved) by.set(t.path, (by.get(t.path) ?? 0) + 1)
+    return by
+  }, [pr.threads])
 
   const marked = useMemo(() => {
     const set = new Set<string>()
@@ -260,6 +278,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                     className={cn('size-2 shrink-0 rounded-sm', isViewed(f) ? 'bg-[var(--ok)]' : 'border-[1.5px] border-muted-foreground/60')}
                   />
                   <span className="min-w-0 flex-1 truncate font-mono">{f.path}</span>
+                  <ThreadCount count={openThreads.get(f.path) ?? 0} />
                   {marked.has(f.path) && <span role="img" aria-label="Has comments or findings" className="size-1.5 shrink-0 rounded-full bg-[var(--brand)]" />}
                   <Stat file={f} />
                 </button>
@@ -272,6 +291,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
               <div className="overflow-hidden rounded-lg border">
                 <div className="flex items-center gap-3 border-b bg-muted/40 px-3 py-1.5">
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{one.path}</span>
+                  <ThreadCount count={openThreads.get(one.path) ?? 0} />
                   {ready && (
                     <Button size="xs" variant="ghost" onClick={() => explain({ kind: 'file', path: one.path })}>
                       <MessageCircleQuestion /> Explain this file
@@ -298,6 +318,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                         {folded ? <ChevronRight /> : <ChevronDown />}
                       </Button>
                       <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span>
+                      <ThreadCount count={openThreads.get(f.path) ?? 0} />
                       {marked.has(f.path) && <span role="img" aria-label="Has comments or findings" className="size-1.5 shrink-0 rounded-full bg-[var(--brand)]" />}
                       <Stat file={f} />
                       {ready && (
