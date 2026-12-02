@@ -1,18 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { GripVertical } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { dragSource, useDragging } from '@/features/drag/source'
-import { api, messageOf, type Finding, type Job, type PrDetail, type Run, type Severity } from '@/lib/api'
+import { api, messageOf, type Finding, type PrDetail, type Run, type Severity } from '@/lib/api'
 import { showsLine } from '@/lib/diff'
 import type { DropTarget } from '@/lib/drag'
 import { draftFromFinding } from '@/lib/drafting'
+import { findingRequest } from '@/lib/fixing'
 import { prKey, useDrafts } from '@/lib/queries'
+import { JOB_COLORS, lastOutput, stepsOf } from '@/lib/runs'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { useAddDraft } from './drafts'
+import { FixAsk } from './Fix'
+import { useFixOffer } from './fixOffer'
 import { showInDiff, where } from './places'
 import { useLogin, type usePr } from './usePr'
 
@@ -33,17 +37,6 @@ const RUN_STATES: Record<string, string> = {
   interrupted: 'Interrupted',
 }
 
-const JOB_COLORS: Record<string, string> = {
-  done: 'var(--ok)',
-  running: 'var(--brand)',
-  preparing: 'var(--brand)',
-  queued: 'var(--muted-foreground)',
-  waiting: 'var(--sev-medium)',
-  failed: 'var(--sev-high)',
-  interrupted: 'var(--sev-high)',
-  stopped: 'var(--muted-foreground)',
-}
-
 export function SeverityBadge({ severity }: { severity: Severity }) {
   const s = SEVERITY[severity]
   return (
@@ -53,18 +46,9 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   )
 }
 
-/** Each step's latest attempt, in the order they started */
-function steps(run: Run): Job[] {
-  const latest = new Map<string, Job>()
-  for (const job of run.jobs) if (!job.superseded && job.kind !== 'ask') latest.set(`${job.scope}${job.stepId}`, job)
-  return [...latest.values()]
-}
-
 /** What the last step wrote, once the run is done: the summary at the top */
 function summaryOf(run: Run): string | null {
-  if (run.state !== 'passed') return null
-  const agents = steps(run).filter((j) => j.kind === 'agent' && j.state === 'done' && j.output)
-  return agents[agents.length - 1]?.output ?? null
+  return run.state === 'passed' ? lastOutput(run) : null
 }
 
 function FindingCard({
@@ -94,9 +78,17 @@ function FindingCard({
   const dismissed = dismissedReason !== undefined
   const key = `finding:${finding.id}`
   const dragging = useDragging(key)
+  // Fix, where Sprocket offers it; the form opens first, as a fix costs money and changes the checkout
+  const offer = useFixOffer()
+  const [fixing, setFixing] = useState(false)
+  const fixButton = useRef<HTMLButtonElement>(null)
+  const beingFixed = offer?.fix?.item === key
   // Where it can be dropped: what the buttons of this card do, as they stand when the drag starts
   const targets = (): DropTarget[] => [
     { id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'Why it matters and how to fix it', tone: 'agents', run: onExplain },
+    ...(offer && !dismissed
+      ? [{ id: 'fix', group: 'Sprocket agents', name: 'Ask an agent to fix it', help: 'It changes the checkout: you read the change, then push it', tone: 'agents', off: offer.off, run: () => setFixing(true) } satisfies DropTarget]
+      : []),
     ...(dismissed
       ? [{ id: 'restore', group: 'Review', name: 'Restore', help: 'Show it among the findings again', tone: 'plain', run: onRestore } satisfies DropTarget]
       : [
@@ -146,6 +138,20 @@ function FindingCard({
               {drafted ? 'In your review' : 'Post'}
             </Button>
           )}
+          {offer && !dismissed && (
+            <Button
+              ref={fixButton}
+              size="xs"
+              variant="outline"
+              aria-expanded={fixing}
+              // Still clickable while a form is open, to close it
+              disabled={!!offer.off && !fixing}
+              title={offer.off ?? 'Ask an agent of Sprocket to fix it in the checkout'}
+              onClick={() => setFixing((f) => !f)}
+            >
+              Fix
+            </Button>
+          )}
           {dismissed ? (
             <Button size="xs" variant="ghost" onClick={onRestore}>
               Restore
@@ -166,6 +172,7 @@ function FindingCard({
           <span className="font-mono">{where(finding)}</span>
         )}
         {outdated && <span className="rounded bg-muted px-1.5">outdated</span>}
+        {beingFixed && <span className="rounded bg-muted px-1.5">being fixed</span>}
         <span>· {finding.foundBy.join(', ')}</span>
         {dismissed && <span>· dismissed{dismissedReason ? `: ${dismissedReason}` : ''}</span>}
       </div>
@@ -181,6 +188,19 @@ function FindingCard({
           </span>
           <pre className="overflow-x-auto rounded-md bg-muted px-3 py-2 font-mono text-xs">{finding.suggestion}</pre>
         </div>
+      )}
+      {fixing && offer && !dismissed && (
+        <FixAsk
+          offer={offer}
+          item={key}
+          title={finding.title}
+          request={(note) => findingRequest(finding, note)}
+          onDone={() => {
+            setFixing(false)
+            // The form goes: the focus returns to where it came from
+            fixButton.current?.focus()
+          }}
+        />
       )}
       {asking && (
         <form
@@ -211,7 +231,7 @@ function FindingCard({
 }
 
 export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
-  const { connected, runs, latest, findings, dismissed, diffs, busy } = state
+  const { connected, runs, latest, findings, dismissed, diffs, reviewing: busy } = state
   const explain = useApp((s) => s.explain)
   const queryClient = useQueryClient()
   const login = useLogin(pr.connector)
@@ -236,7 +256,7 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['runs', ...prKey(state.id)] }),
   })
 
-  let body
+  let body: ReactNode
   if (!connected) {
     body = <p className="px-4 py-3 text-sm text-muted-foreground">Connect Sprocket in Settings to have its agents review this pull request.</p>
   } else if (runs.isPending) {
@@ -256,7 +276,7 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
     body = (
       <>
         <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
-          {steps(latest).map((job) => (
+          {stepsOf(latest).map((job) => (
             <span key={job.id} title={job.error ?? job.state} className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs">
               <span className={cn('size-2 rounded-full', job.state === 'running' && 'animate-pulse')} style={{ background: JOB_COLORS[job.state] ?? 'var(--muted-foreground)' }} />
               {job.stepId.replace(/_/g, ' ')}

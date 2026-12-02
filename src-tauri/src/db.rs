@@ -91,10 +91,22 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (pr_key, path)
     );
     "#,
+    // 6: the fix going on or waiting on a pull request (one at a time): Sprocket's run, the commit the checkout was
+    // at when it started, and what it fixes
+    r#"
+    CREATE TABLE fixes (
+        pr_key    TEXT PRIMARY KEY,
+        run_id    TEXT,
+        base_sha  TEXT NOT NULL,
+        item      TEXT NOT NULL,
+        title     TEXT NOT NULL,
+        at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    "#,
 ];
 
 /// The settings the interface may read and write
-const SETTINGS: &[&str] = &["reviewWorkflow", "explainAgent"];
+const SETTINGS: &[&str] = &["reviewWorkflow", "explainAgent", "fixWorkflow"];
 
 pub struct Db(pub Mutex<Connection>);
 
@@ -288,6 +300,32 @@ impl Db {
         self.with(|c| c.execute("DELETE FROM drafts WHERE pr_key = ?1 AND id = ?2", params![pr_key, id]).map(drop))
     }
 
+    /// The fix going on or waiting on a pull request
+    pub fn fix(&self, pr_key: &str) -> Result<Option<Fix>> {
+        self.with(|c| {
+            c.query_row("SELECT run_id, base_sha, item, title, at FROM fixes WHERE pr_key = ?1", [pr_key], |r| {
+                Ok(Fix { run_id: r.get(0)?, base_sha: r.get(1)?, item: r.get(2)?, title: r.get(3)?, at: r.get(4)? })
+            })
+            .optional()
+        })
+    }
+
+    /// Keeps the pull request's fix, or gives it its run once Sprocket has started it
+    pub fn set_fix(&self, pr_key: &str, run_id: Option<&str>, base_sha: &str, item: &str, title: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO fixes (pr_key, run_id, base_sha, item, title) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (pr_key) DO UPDATE SET run_id = ?2, base_sha = ?3, item = ?4, title = ?5",
+                params![pr_key, run_id, base_sha, item, title],
+            )
+            .map(drop)
+        })
+    }
+
+    pub fn remove_fix(&self, pr_key: &str) -> Result<()> {
+        self.with(|c| c.execute("DELETE FROM fixes WHERE pr_key = ?1", [pr_key]).map(drop))
+    }
+
     pub fn settings(&self) -> Result<HashMap<String, String>> {
         self.with(|c| {
             let mut stmt = c.prepare("SELECT key, value FROM settings")?;
@@ -380,6 +418,20 @@ fn draft_from(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
         start_line: n(r.get(8)?),
         start_side: Side::parse(r.get(9)?),
     })
+}
+
+/// A fix on a pull request: an agent changing its checkout, or its change waiting to be pushed or discarded
+#[derive(Serialize, Debug, PartialEq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Fix {
+    /// Sprocket's run; none when it never started
+    pub run_id: Option<String>,
+    /// The commit the checkout was at when it started: the change is read against it
+    pub base_sha: String,
+    /// What it fixes: `finding:12`, `thread:<id>`
+    pub item: String,
+    pub title: String,
+    pub at: String,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -482,6 +534,22 @@ pub(crate) fn check_item(item: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_one_fix_per_pull_request() {
+        let db = Db::memory();
+        let sha = "a".repeat(40);
+        assert_eq!(db.fix("github.com/acme/shop#7").unwrap(), None);
+        db.set_fix("github.com/acme/shop#7", None, &sha, "finding:12", "Pin the digest").unwrap();
+        assert_eq!(db.fix("github.com/acme/shop#7").unwrap().unwrap().run_id, None);
+        db.set_fix("github.com/acme/shop#7", Some("0f3a"), &sha, "finding:12", "Pin the digest").unwrap();
+        let fix = db.fix("github.com/acme/shop#7").unwrap().unwrap();
+        assert_eq!((fix.run_id.as_deref(), fix.base_sha.as_str(), fix.item.as_str(), fix.title.as_str()), (Some("0f3a"), sha.as_str(), "finding:12", "Pin the digest"));
+        assert_eq!(db.fix("github.com/acme/shop#8").unwrap(), None);
+        db.remove_fix("github.com/acme/shop#7").unwrap();
+        assert_eq!(db.fix("github.com/acme/shop#7").unwrap(), None);
+        db.set_setting("fixWorkflow", Some("fix-a-pull-request")).unwrap();
+    }
 
     #[test]
     fn keeps_repositories_questions_dismissals_and_known_settings() {

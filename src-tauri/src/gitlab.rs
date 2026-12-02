@@ -277,7 +277,8 @@ fn detail_from(connector: &str, repo: &str, mr: &Value, discussions: &[Value], a
         head_ref: text(&mr["source_branch"]),
         head_sha: head_sha.to_string(),
         base_ref: text(&mr["target_branch"]),
-        cross_repository: mr["source_project_id"] != mr["target_project_id"],
+        // A fork unless both projects are said and are the same
+        cross_repository: mr["source_project_id"].as_u64().is_none() || mr["source_project_id"] != mr["target_project_id"],
         // Counted from the files instead: GitLab doesn't give them here
         additions: 0,
         deletions: 0,

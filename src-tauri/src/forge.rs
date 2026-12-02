@@ -843,6 +843,16 @@ pub async fn pr_checks(
     }
 }
 
+/// The pull request as its host describes it now.
+pub async fn read_detail(http: &reqwest::Client, cache: &Cache, connector: &Connector, repo: &str, number: u64) -> Result<PrDetail> {
+    let token = token_of(&connector.id)?;
+    let api = Api { http, cache, connector, token: &token };
+    match connector.kind {
+        Kind::Github => crate::github::detail(&api, repo, number).await,
+        Kind::Gitlab => crate::gitlab::detail(&api, repo, number).await,
+    }
+}
+
 /// The pull request: what it is, its reviewers, its checks and its review threads.
 #[tauri::command]
 pub async fn pr_detail(
@@ -854,12 +864,7 @@ pub async fn pr_detail(
     number: u64,
 ) -> Result<PrDetail> {
     let connector = connector_for(&db, &connector, &repo, number)?;
-    let token = token_of(&connector.id)?;
-    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
-    match connector.kind {
-        Kind::Github => crate::github::detail(&api, &repo, number).await,
-        Kind::Gitlab => crate::gitlab::detail(&api, &repo, number).await,
-    }
+    read_detail(&http, &cache, &connector, &repo, number).await
 }
 
 /// The files the pull request changes, with their diffs.

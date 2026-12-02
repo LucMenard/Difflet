@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/useAsk'
 import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/lib/api'
 import { openLink } from '@/lib/links'
-import { useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
+import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { setTheme, useTheme, type ThemePreference } from '@/lib/theme'
 import { cn } from '@/lib/utils'
@@ -362,7 +362,7 @@ function Reviews() {
   const [typed, setAgent] = useState<string | null>(null)
   const agent = typed ?? settings.data?.explainAgent ?? ''
   const save = useMutation({
-    mutationFn: ({ key, value }: { key: 'reviewWorkflow' | 'explainAgent'; value: string | null }) => api.setSetting(key, value),
+    mutationFn: ({ key, value }: { key: 'reviewWorkflow' | 'explainAgent' | 'fixWorkflow'; value: string | null }) => api.setSetting(key, value),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['settings'] }),
   })
   return (
@@ -376,13 +376,34 @@ function Reviews() {
           className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
         >
           <option value="">The first Sprocket offers</option>
-          {(workflows.data ?? []).map((w) => (
+          {reviewWorkflows(workflows.data).map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
             </option>
           ))}
         </select>
         <p className="text-xs text-muted-foreground">What Review with Sprocket starts. Sprocket offers the workflows marked for pull requests.</p>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="fix-workflow">Fix workflow</Label>
+        <select
+          id="fix-workflow"
+          value={settings.data?.fixWorkflow ?? ''}
+          onChange={(e) => save.mutate({ key: 'fixWorkflow', value: e.target.value || null })}
+          disabled={fixWorkflows(workflows.data).length === 0}
+          className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
+        >
+          <option value="">{fixWorkflows(workflows.data).length === 0 ? 'None offered' : 'The first Sprocket offers'}</option>
+          {fixWorkflows(workflows.data).map((w) => (
+            <option key={w.id} value={w.id}>
+              {w.name}
+            </option>
+          ))}
+        </select>
+        <p className="text-xs text-muted-foreground">
+          What Fix starts on a finding or a thread: a workflow of Sprocket that is both offered on pull requests and runs what you ask. Its agent changes the checkout only. You read
+          the change in Difflet, and Difflet pushes it when you say so. Without such a workflow, there is no Fix.
+        </p>
       </div>
       <form
         className="flex flex-col gap-2"

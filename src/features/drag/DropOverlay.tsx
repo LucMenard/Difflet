@@ -3,7 +3,7 @@ import { numberMark } from '@/features/list/PrList'
 import type { PrSummary } from '@/lib/api'
 import { keyOf, type Dragged, type DropTarget, type Tone } from '@/lib/drag'
 import { openLink } from '@/lib/links'
-import { useConnectors, useSprocketReady, useWorkflows } from '@/lib/queries'
+import { reviewWorkflows, useConnectors, useSprocketReady, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { VERDICTS, verdictsFor } from '@/lib/verdicts'
@@ -90,7 +90,9 @@ function usePrGroups(pr: PrSummary | null): Group[] {
   const groups: Group[] = []
   // Everything Sprocket offers is left out when it is away
   if (ready) {
-    const targets: DropTarget[] = (workflows.data ?? []).map((w) => ({
+    // The workflows that review: one that runs what it is asked is Fix's
+    const offered = reviewWorkflows(workflows.data)
+    const targets: DropTarget[] = offered.map((w) => ({
       id: `workflow:${w.id}`,
       group: 'Review with Sprocket',
       name: w.name,
@@ -117,7 +119,7 @@ function usePrGroups(pr: PrSummary | null): Group[] {
       ? 'Asking Sprocket for its workflows…'
       : workflows.error
         ? "Sprocket's workflows couldn't be read"
-        : workflows.data?.length === 0
+        : offered.length === 0
           ? `Sprocket offers no workflow for ${what}s: turn on "Offer it on pull requests" on a workflow's Start node`
           : undefined
     groups.push({ label: 'Review with Sprocket', tone: 'agents', targets, note })

@@ -31,6 +31,12 @@ and [docs/adr](docs/adr).
 - **Explain**: ask an agent about a finding, a thread, a file or the whole pull request in the side panel, or about
   the lines you selected with *Ask Reviewer about this*: that answer shows under the line, for you only, until you
   turn it into a comment. The agent only reads.
+- **Fix**: on a finding or a review thread, *Fix* asks an agent of Sprocket to change the code in the pull request's
+  checkout. You approve each of its changes in Sprocket, then read the result in Difflet as a diff. Nothing leaves
+  your computer until you click *Push*: Difflet then commits the change as you, as one commit, and pushes it to the
+  pull request's branch, only if that branch hasn't moved since. A change it can't show whole (a file that isn't
+  text, a very long diff) isn't pushed. *Discard* drops it. Not for pull requests from a fork. It needs a workflow in Sprocket that is
+  both offered on pull requests and runs what you ask, like its *Fix on a pull request* example.
 - **The command palette** (Ctrl K): find a pull request, or run an action on the one that is open.
 - **Drag and drop**: drag a pull request from the list, a finding or a thread by its grip, or a file from the file
   list, and drop it on what to do with it: a review workflow, *Explain*, *Approve…*, *Add to your review*,
@@ -41,7 +47,7 @@ The sidebar, the file list and the Explain panel resize by dragging their edge (
 Without Sprocket, Difflet is a pull request client and nothing more: reviews by agents, findings and explanations
 aren't shown at all.
 
-Not yet: Fix, automatic reviews.
+Not yet: automatic reviews.
 
 ## Setting it up
 
@@ -55,7 +61,8 @@ Not yet: Fix, automatic reviews.
    Tokens are kept in Windows Credential Manager.
 2. **Sprocket**: Settings › Accounts. Its address (`127.0.0.1:47821` by default). On this computer its token is found
    on its own. Sprocket needs the questions API (S3), the *Review a pull request* workflow, and for hosts other than
-   github.com, S4.
+   github.com, S4. For *Fix*, it also needs a workflow that is offered on pull requests and runs what you ask: copy
+   Sprocket's `workflows/fix-a-pull-request.yaml` into its workflows folder, or tick both boxes on one of yours.
 3. **Repositories**: Settings › Repositories. Link each repository to its clone on this computer, with its connector.
    Checkouts go in `<clone>\.claude\worktrees\pr-<number>`.
 

@@ -34,6 +34,10 @@ interface AppState {
   drag: Dragged | null
   /** A review asked by dropping a pull request on a workflow: the review button of that pull request takes it */
   reviewRequest: { key: string; workflow: string; at: number } | null
+  /** The pull request a fix is being started on, from whichever card: no other starts there meanwhile */
+  fixStarting: string | null
+  /** The fix just pushed on the pull request shown: said until closed, or until you leave it */
+  fixPushed: { key: string; sha: string; branch: string } | null
   settingsOpen: boolean
   settingsSection: 'accounts' | 'repositories' | 'reviews' | 'appearance'
   pick: (picked: Picked) => void
@@ -50,6 +54,8 @@ interface AppState {
   requestReview: (id: PrId, workflow: string) => void
   /** The workflow asked for this pull request, if any: given once, so the review starts once */
   takeReview: (id: PrId) => string | null
+  setFixStarting: (id: PrId | null) => void
+  setFixPushed: (pushed: { id: PrId; sha: string; branch: string } | null) => void
   openSettings: (section?: AppState['settingsSection']) => void
   closeSettings: () => void
 }
@@ -63,11 +69,13 @@ export const useApp = create<AppState>((set, get) => ({
   paletteOpen: false,
   drag: null,
   reviewRequest: null,
+  fixStarting: null,
+  fixPushed: null,
   settingsOpen: false,
   settingsSection: 'accounts',
   // A review asked for another pull request is forgotten: it must not start when you come back to it
-  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null, reviewRequest: null }),
-  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null, reviewRequest: null }),
+  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null, reviewRequest: null, fixPushed: null }),
+  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null, reviewRequest: null, fixPushed: null }),
   setTab: (tab) => set({ tab }),
   showInDiff: (path, line, side = 'new') => set({ tab: 'files', focus: { path, line, side } }),
   clearFocus: () => set({ focus: null }),
@@ -83,6 +91,8 @@ export const useApp = create<AppState>((set, get) => ({
     set({ reviewRequest: null })
     return Date.now() - request.at <= REVIEW_REQUEST_MS ? request.workflow : null
   },
+  setFixStarting: (id) => set({ fixStarting: id ? keyOf(id) : null }),
+  setFixPushed: (pushed) => set({ fixPushed: pushed ? { key: keyOf(pushed.id), sha: pushed.sha, branch: pushed.branch } : null }),
   openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection, paletteOpen: false })),
   closeSettings: () => set({ settingsOpen: false }),
 }))

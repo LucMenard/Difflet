@@ -8,9 +8,12 @@ import { dragSource, useDragging } from '@/features/drag/source'
 import { api, messageOf, type PrId, type Thread } from '@/lib/api'
 import { ago } from '@/lib/dates'
 import type { DropTarget } from '@/lib/drag'
+import { threadRequest, threadTitle } from '@/lib/fixing'
 import { openLink } from '@/lib/links'
 import { prKey, useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
+import { FixAsk } from './Fix'
+import { useFixOffer } from './fixOffer'
 
 /** Answers a thread at once, after you read it over */
 function ReplyBox({ id, thread, onDone }: { id: PrId; thread: Thread; onDone: () => void }) {
@@ -84,9 +87,21 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
   const link = first?.url && /^https:\/\//i.test(first.url) ? first.url : null
   const key = `thread:${thread.id}`
   const dragging = useDragging(key)
+  // Fix, where Sprocket offers it; the form opens first, as a fix costs money and changes the checkout
+  const offer = useFixOffer()
+  const [fixing, setFixing] = useState(false)
+  const fixButton = useRef<HTMLButtonElement>(null)
+  const beingFixed = offer?.fix?.item === key
+  const askFix = () => {
+    setChosen(true)
+    setFixing(true)
+  }
   // Where it can be dropped: what the buttons of this card do
   const targets = (): DropTarget[] => [
     ...(ready ? [{ id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'What it is about and how to answer it', tone: 'agents', run: () => explain({ kind: 'thread', thread }) } satisfies DropTarget] : []),
+    ...(ready && offer
+      ? [{ id: 'fix', group: 'Sprocket agents', name: 'Ask an agent to fix it', help: 'It changes the checkout: you read the change, then push it', tone: 'agents', off: offer.off, run: askFix } satisfies DropTarget]
+      : []),
     ...(canReply
       ? [
           {
@@ -120,7 +135,7 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
             link ?? thread.path,
             (grip) => grip.closest('[data-thread]'),
           )}
-          title="Drag to explain or reply"
+          title="Drag to explain, fix or reply"
           aria-hidden
           className="-ml-1.5 flex h-5 shrink-0 cursor-grab items-center text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
         >
@@ -129,6 +144,7 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
         {where}
         {thread.outdated && <span className="rounded bg-muted px-1.5">outdated</span>}
         {thread.resolved && <span className="rounded bg-muted px-1.5">resolved</span>}
+        {beingFixed && <span className="rounded bg-muted px-1.5">being fixed</span>}
         {open && <span>{others === 0 ? '1 comment' : `${others + 1} comments`}</span>}
         {!open && first && (
           <span className="min-w-0 flex-1 truncate">
@@ -145,6 +161,20 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
           {ready && (
             <Button size="xs" variant="outline" onClick={() => explain({ kind: 'thread', thread })}>
               Explain
+            </Button>
+          )}
+          {ready && offer && (
+            <Button
+              ref={fixButton}
+              size="xs"
+              variant="outline"
+              aria-expanded={fixing}
+              // Still clickable while a form is open, to close it
+              disabled={!!offer.off && !fixing}
+              title={offer.off ?? 'Ask an agent of Sprocket to change the code as this thread asks'}
+              onClick={() => (fixing ? setFixing(false) : askFix())}
+            >
+              Fix
             </Button>
           )}
           {canReply && (
@@ -177,6 +207,18 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
             <Markdown text={c.body} />
           </div>
         ))}
+      {fixing && offer && (
+        <FixAsk
+          offer={offer}
+          item={key}
+          title={threadTitle(thread)}
+          request={(note) => threadRequest(thread, note)}
+          onDone={() => {
+            setFixing(false)
+            fixButton.current?.focus()
+          }}
+        />
+      )}
       {replying && (
         <ReplyBox
           id={id}
