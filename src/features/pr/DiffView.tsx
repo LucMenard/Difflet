@@ -5,7 +5,7 @@ import { Mark, Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { useAsk } from '@/features/explain/useAsk'
 import { api, messageOf, type ConnectorKind, type Draft, type Finding, type NewDraft, type PrFile, type PrId, type Thread } from '@/lib/api'
-import { hunkOf, placeOf, rowAt, type DiffRow, type Side } from '@/lib/diff'
+import { hunkOf, placeOf, rowAt, rowShowing, type DiffRow, type Side } from '@/lib/diff'
 import { draftFromFinding, draftOnRows, suggestionFor } from '@/lib/drafting'
 import { DEFAULT_QUESTION } from '@/lib/items'
 import { prKey, useQuestion } from '@/lib/queries'
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import { SeverityBadge } from './AgentReview'
 import { useAddDraft } from './drafts'
 import { linesText } from './places'
+import { ThreadCard } from './ThreadCard'
 
 /** A line of a file's diff, by the side it counts in: it stays the same line when the diff is read again */
 export interface Place {
@@ -43,8 +44,24 @@ interface Items {
   answer?: string
 }
 
+/**
+ * The row a thread sits under, or -1 when this diff has no line for it: a thread on the file as a whole, or one left
+ * on an older version (its line number then counts in that version, and would point at other code here).
+ */
+function rowOf(thread: Thread, rows: DiffRow[]): number {
+  if (!thread.line || thread.outdated) return -1
+  return rowShowing(rows, thread.side ?? 'new', thread.line)
+}
+
+/** Where a thread with no line in this diff was left, as far as the host says */
+function whereOf(thread: Thread): string {
+  const line = thread.outdated ? (thread.originalLine ?? thread.line) : (thread.line ?? thread.originalLine)
+  if (line) return `${thread.outdated ? 'was line' : 'line'} ${line}`
+  return thread.outdated ? 'on an older version' : 'on the file'
+}
+
 /** What sits under each line, by `side:line` */
-function itemsByPlace(path: string, findings: Finding[], threads: Thread[], drafts: Draft[], answers: Map<number, string>) {
+function itemsByPlace(path: string, rows: DiffRow[], findings: Finding[], threads: Thread[], drafts: Draft[], answers: Map<number, string>) {
   const by = new Map<string, Items>()
   const at = (key: string) => {
     let entry = by.get(key)
@@ -52,7 +69,13 @@ function itemsByPlace(path: string, findings: Finding[], threads: Thread[], draf
     return entry
   }
   for (const f of findings) if (f.file === path && f.line) at(`new:${f.endLine ?? f.line}`).findings.push(f)
-  for (const t of threads) if (t.path === path && t.line && !t.resolved) at(`${t.side}:${t.line}`).threads.push(t)
+  // Every thread on a line the diff shows, the resolved ones too (they start folded)
+  for (const t of threads) {
+    if (t.path !== path) continue
+    const row = rowOf(t, rows)
+    const place = row >= 0 ? placeOf(rows[row]) : null
+    if (place) at(`${place.side}:${place.line}`).threads.push(t)
+  }
   for (const d of drafts) if (d.path === path && d.line) at(`${d.side}:${d.line}`).drafts.push(d)
   for (const [line, id] of answers) at(`new:${line}`).answer = id
   return by
@@ -396,10 +419,35 @@ export const DiffView = memo(function DiffView({
   onSelect,
   onText,
 }: DiffViewProps) {
-  const explain = useApp((s) => s.explain)
-  const items = useMemo(() => itemsByPlace(file.path, findings, threads, drafts, answers), [file.path, findings, threads, drafts, answers])
+  const items = useMemo(() => itemsByPlace(file.path, rows, findings, threads, drafts, answers), [file.path, rows, findings, threads, drafts, answers])
+  // The threads of this file that have no line in this diff: left on an older version, or on the file as a whole
+  const elsewhere = useMemo(() => threads.filter((t) => t.path === file.path && rowOf(t, rows) < 0), [threads, file.path, rows])
+  const above = elsewhere.length > 0 && (
+    <div className="flex flex-col gap-2 border-b bg-background px-4 py-2.5 font-sans" aria-label="Threads on an older version of this file">
+      <span className="text-xs text-muted-foreground">
+        {elsewhere.length === 1 ? 'A thread' : `${elsewhere.length} threads`} on a line this diff no longer shows
+      </span>
+      {elsewhere.map((t) => (
+        <div key={t.id} className="rounded-md border px-3 py-2">
+          <ThreadCard
+            id={id}
+            thread={t}
+            canReply={open}
+            where={<span className="font-mono">{whereOf(t)}</span>}
+          />
+        </div>
+      ))}
+    </div>
+  )
 
-  if (rows.length === 0) return <p className="p-4 text-sm text-muted-foreground">No diff to show for this file (binary, or too large).</p>
+  if (rows.length === 0) {
+    return (
+      <>
+        {above}
+        <p className="p-4 text-sm text-muted-foreground">No diff to show for this file (binary, or too large).</p>
+      </>
+    )
+  }
 
   // The selection is kept by line, and found again in the rows: when the diff changed and a line is gone, nothing is
   // selected (rather than another line taking its place)
@@ -424,6 +472,7 @@ export const DiffView = memo(function DiffView({
 
   return (
     <div className="overflow-x-auto font-mono text-xs leading-[22px]">
+      {above}
       {rows.map((row, i) => {
         const place = placeOf(row)
         if (!place) {
@@ -476,17 +525,8 @@ export const DiffView = memo(function DiffView({
                   />
                 ))}
                 {here?.threads.map((t) => (
-                  <div key={t.id} className="flex items-start gap-2 rounded-md border px-3 py-2 text-xs">
-                    <span className="min-w-0 flex-1">
-                      <span className="font-medium">{t.comments[0]?.author ?? 'someone'}:</span>{' '}
-                      <span className="text-muted-foreground">{t.comments[0]?.body.slice(0, 240)}</span>
-                      {t.comments.length > 1 && <span className="text-muted-foreground"> · {t.comments.length - 1} more</span>}
-                    </span>
-                    {ready && (
-                      <Button size="xs" variant="outline" onClick={() => explain({ kind: 'thread', thread: t })}>
-                        Explain
-                      </Button>
-                    )}
+                  <div key={t.id} className="rounded-md border px-3 py-2">
+                    <ThreadCard id={id} thread={t} canReply={open} />
                   </div>
                 ))}
                 {here?.drafts.map((d) => (

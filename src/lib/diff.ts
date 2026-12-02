@@ -56,6 +56,15 @@ export function rowAt(rows: DiffRow[], side: Side, line: number): number {
   return rows.findIndex((r) => (side === 'old' ? r.kind === 'del' && r.old === line : r.kind !== 'del' && r.new === line))
 }
 
+/**
+ * The row that shows a side's line, or -1. Unlike `rowAt`, an unchanged line is found by its number in the base too:
+ * a thread can be left on that side of it.
+ */
+export function rowShowing(rows: DiffRow[], side: Side, line: number): number {
+  const at = rowAt(rows, side, line)
+  return at >= 0 || side === 'new' ? at : rows.findIndex((r) => r.kind === 'ctx' && r.old === line)
+}
+
 /** Which hunk a row is in (the index of its `@@` header): a comment's range stays within one */
 export function hunkOf(rows: DiffRow[], index: number): number {
   for (let i = index; i >= 0; i--) if (rows[i].kind === 'hunk') return i

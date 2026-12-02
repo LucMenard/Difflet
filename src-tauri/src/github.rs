@@ -279,7 +279,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviewThreads(first: 100) {
         nodes {
-          id isResolved isOutdated path line startLine diffSide
+          id isResolved isOutdated path line originalLine startLine diffSide
           comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
@@ -339,6 +339,7 @@ fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>)
             line: t["line"].as_u64(),
             // A thread on a removed line counts in the base version
             side: if t["diffSide"] == "LEFT" { Side::Old } else { Side::New },
+            original_line: t["originalLine"].as_u64(),
             start_line: t["startLine"].as_u64(),
             resolved: t["isResolved"].as_bool().unwrap_or(false),
             outdated: t["isOutdated"].as_bool().unwrap_or(false),
@@ -551,7 +552,7 @@ mod tests {
             "latestReviews": { "nodes": [ { "author": { "login": "luc" }, "state": "COMMENTED" }, { "author": { "login": "bo" }, "state": "APPROVED" } ] },
             "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "FAILURE" } } } ] },
             "reviewThreads": { "nodes": [ {
-                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "startLine": null, "diffSide": "LEFT",
+                "id": "T1", "isResolved": false, "isOutdated": false, "path": "values.yaml", "line": 12, "originalLine": 11, "startLine": null, "diffSide": "LEFT",
                 "comments": { "nodes": [ { "id": "C1", "author": { "login": "bo" }, "body": "Pin it?",
                     "createdAt": "t", "url": "https://github.com/acme/shop/pull/412#discussion_r77", "diffHunk": "@@ -10,3 +10,3 @@" } ] }
             } ] }
@@ -565,7 +566,7 @@ mod tests {
             Reviewer { name: "luc".into(), state: "REQUESTED".into() },
             Reviewer { name: "platform".into(), state: "REQUESTED".into() },
         ]);
-        assert_eq!((pr.threads[0].line, pr.threads[0].side), (Some(12), Side::Old));
+        assert_eq!((pr.threads[0].line, pr.threads[0].side, pr.threads[0].original_line), (Some(12), Side::Old, Some(11)));
         assert_eq!(pr.threads[0].diff_hunk.as_deref(), Some("@@ -10,3 +10,3 @@"));
     }
 
