@@ -3,13 +3,15 @@ import { Mark, Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { messageOf } from '@/lib/api'
 import { keyOf } from '@/lib/drag'
-import { isActive, useSettings, useWorkflows } from '@/lib/queries'
+import { isActive, reviewWorkflows, useSettings, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { useStartReview, type usePr } from './usePr'
 
 /** "Review with Sprocket": the workflow chosen in Settings, or the one picked here when Sprocket offers several. */
 export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
-  const { detail, connected, busy, runs } = state
+  const { detail, connected, busy, reviewing, runs } = state
+  // A fix in the checkout would be read as the pull request's code: no review until it is pushed or discarded
+  const fixing = !!state.fix.data
   const pr = detail.data
   const workflows = useWorkflows(connected)
   const settings = useSettings()
@@ -20,7 +22,7 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
   // Why a review asked by a drop didn't start
   const [note, setNote] = useState<string | null>(null)
 
-  const list = workflows.data ?? []
+  const list = reviewWorkflows(workflows.data)
   const preferred = settings.data?.reviewWorkflow
   const workflow = picked || (list.find((w) => w.id === preferred) ?? list[0])?.id || ''
   const shownError = start.error ? messageOf(start.error) : note
@@ -38,7 +40,7 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
   // A review asked by dropping the pull request on a workflow. It waits until the workflows offered are known, is
   // taken once, and starts under the same rules as a click.
   const asked = !!pr && request?.key === keyOf(pr)
-  const known = !connected || (!runs.isPending && !workflows.isPending)
+  const known = !connected || (!runs.isPending && !workflows.isPending && !state.fix.isPending)
   useEffect(() => {
     if (!pr || !asked || !known) return
     const id = useApp.getState().takeReview(pr)
@@ -46,7 +48,8 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
     // The request comes from outside this component (a drop elsewhere in the window): answering it here is the point
     /* eslint-disable react/set-state-in-effect */
     if (pr.state !== 'OPEN') setNote('This pull request is closed: there is nothing to review.')
-    else if (busy || start.isPending) setNote('A review is already running on this pull request.')
+    else if (fixing) setNote('A fix is going or waiting on this pull request: push or discard it first.')
+    else if (busy || start.isPending) setNote(reviewing || start.isPending ? 'A review is already running on this pull request.' : 'An agent is already working on this pull request.')
     else if (!list.some((w) => w.id === id)) setNote('Sprocket no longer offers this workflow.')
     else {
       // Whether a review is running is asked from Sprocket now: what was read up to a minute ago doesn't count, as
@@ -56,7 +59,7 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
         // Not for a pull request you have left in the meantime
         if (!app.picked || keyOf(app.picked) !== keyOf(pr)) return
         if (fresh.isError) setNote("Sprocket didn't say whether a review is already running here, so none was started.")
-        else if (isActive(fresh.data?.[0])) setNote('A review is already running on this pull request.')
+        else if (fresh.data?.some(isActive)) setNote('An agent is already working on this pull request.')
         else {
           setWorkflow(id)
           begin(id)
@@ -95,12 +98,22 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
       <Button
         variant="outline"
         size="sm"
-        disabled={busy || start.isPending || !workflow || pr?.state !== 'OPEN'}
-        title={list.length === 0 ? 'Sprocket offers no workflow for pull requests' : busy ? 'A review is running' : undefined}
+        disabled={busy || fixing || start.isPending || !workflow || pr?.state !== 'OPEN'}
+        title={
+          list.length === 0
+            ? 'Sprocket offers no workflow for pull requests'
+            : reviewing
+              ? 'A review is running'
+              : fixing
+                ? 'A fix is going or waiting on this pull request: push or discard it first'
+                : busy
+                  ? 'An agent is working on this pull request'
+                  : undefined
+        }
         onClick={() => workflow && begin(workflow)}
       >
         {start.isPending ? <Spinner /> : <Mark />}
-        {busy ? 'Reviewing…' : start.isPending ? 'Starting…' : 'Review with Sprocket'}
+        {reviewing ? 'Reviewing…' : start.isPending ? 'Starting…' : 'Review with Sprocket'}
       </Button>
       {shownError && (
         <div role="alert" className="absolute top-9 right-0 z-10 w-80 rounded-md border bg-popover p-3 text-xs shadow-md">

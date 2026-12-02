@@ -194,6 +194,8 @@ export interface Workflow {
   id: string
   name: string
   description: string | null
+  /** It runs what it is asked: on a pull request, that is what Fix starts, and never a review */
+  forRequests?: boolean
 }
 
 export type Severity = 'high' | 'medium' | 'low'
@@ -240,11 +242,52 @@ export interface Run {
   startedAt: string
   endedAt: string | null
   startedBy: string
+  /** What it was asked in words: set on a fix, never on a review */
+  request: string | null
   pullRequest: { headSha: string } | null
   jobs: Job[]
   approvals: Approval[]
   findingCount: number
   costUsd: number
+}
+
+/** A fix on a pull request: an agent changing its checkout, or its change waiting to be pushed or discarded */
+export interface Fix {
+  /** Sprocket's run; none when it never started */
+  runId: string | null
+  /** The commit the checkout was at when it started */
+  baseSha: string
+  /** What it fixes: `finding:12`, `thread:<id>` */
+  item: string
+  title: string
+  at: string
+}
+
+export interface ChangedFile {
+  path: string
+  status: 'added' | 'modified' | 'deleted'
+  /** None for a file that isn't text */
+  additions: number | null
+  deletions: number | null
+}
+
+/** What a fix changed in the checkout */
+export interface FixChange {
+  files: ChangedFile[]
+  /** A unified diff, cut when very long */
+  patch: string
+  cut: boolean
+  /** The agent made commits of its own: what is pushed is still one commit of yours */
+  committed: boolean
+  /** Stands for the whole change: pushing takes only the one shown */
+  mark: string
+  /** Why it can't be pushed from here: it can't be shown whole (content that isn't text, a submodule, too long) */
+  blocked: string | null
+}
+
+export interface Pushed {
+  sha: string
+  branch: string
 }
 
 export interface QuestionTurn {
@@ -327,7 +370,7 @@ export const api = {
   dismissFinding: (id: PrId, finding: string, reason: string | null, undo: boolean) =>
     call<void>('dismiss_finding', { ...id, finding, reason, undo }),
   settings: () => call<Record<string, string>>('settings'),
-  setSetting: (key: 'reviewWorkflow' | 'explainAgent', value: string | null) => call<void>('set_setting', { key, value }),
+  setSetting: (key: 'reviewWorkflow' | 'explainAgent' | 'fixWorkflow', value: string | null) => call<void>('set_setting', { key, value }),
 
   sprocketSignIn: (address: string, token: string | null) => call<SprocketSession>('sprocket_sign_in', { address, token }),
   sprocketSession: () => call<SprocketSession | null>('sprocket_session'),
@@ -343,4 +386,12 @@ export const api = {
   question: (id: string) => call<Question>('sprocket_question', { id }),
   followUp: (id: string, question: string) => call<Question>('sprocket_follow_up', { id, question }),
   cancelQuestion: (id: string) => call<Question>('sprocket_cancel_question', { id }),
+
+  fix: (id: PrId) => call<Fix | null>('fix_get', { ...id }),
+  /** Starts an agent on the checkout; `request` is what it is asked, `item` and `title` what is fixed */
+  fixStart: (fix: { workflow: string; pullRequest: PrRef; startedBy: string; item: string; title: string; request: string }) => call<Run>('fix_start', { fix }),
+  fixChange: (id: PrId) => call<FixChange>('fix_change', { ...id }),
+  /** Commits the change shown (`mark`) and pushes it to the pull request's branch */
+  fixPush: (id: PrId, message: string, mark: string) => call<Pushed>('fix_push', { ...id, message, mark }),
+  fixDiscard: (id: PrId) => call<void>('fix_discard', { ...id }),
 }

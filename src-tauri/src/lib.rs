@@ -3,6 +3,7 @@
 mod checkout;
 mod db;
 mod error;
+mod fix;
 mod forge;
 mod github;
 mod gitlab;
@@ -43,6 +44,7 @@ pub fn run() {
         .manage(forge::Cache::default())
         .manage(review::Sending::default())
         .manage(sprocket::SprocketHttp::new())
+        .manage(fix::Working::default())
         .invoke_handler(tauri::generate_handler![
             forge::connectors_list,
             forge::connector_add,
@@ -82,6 +84,11 @@ pub fn run() {
             sprocket::sprocket_question,
             sprocket::sprocket_follow_up,
             sprocket::sprocket_cancel_question,
+            fix::fix_get,
+            fix::fix_start,
+            fix::fix_change,
+            fix::fix_push,
+            fix::fix_discard,
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -89,6 +96,8 @@ pub fn run() {
             }
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
+            // git never runs a repository's hooks from here: it is told they are in this folder, kept empty
+            checkout::set_no_hooks(dir.join("no-hooks"));
             let db = db::Db::open(&dir.join("difflet.db")).map_err(|e| e.message)?;
             app.manage(db);
             forge::forget_legacy_token();

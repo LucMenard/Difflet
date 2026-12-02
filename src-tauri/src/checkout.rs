@@ -5,11 +5,13 @@
 //! the base branch fetched as `origin/<baseRef>` (what Sprocket tells agents to diff against). A checkout with changes
 //! git doesn't know about is never touched, and one an agent works in is left where it is.
 //!
-//! git is run with its arguments as a list, never through a shell; every value in them is checked first.
+//! git is run with its arguments as a list, never through a shell; every value in them is checked first. And with its
+//! hooks off, always: a checkout is someone else's code, and a clone whose hooks are a folder of the repository (as
+//! husky sets it up) would run the pull request author's scripts as you, on a mere `status` or `checkout`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -23,7 +25,31 @@ use reqwest::Url;
 const GIT_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// One checkout at a time: two fetches or worktree changes on the same clone would trip over git's locks
-static GIT_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static GIT_LOCK: Mutex<()> = Mutex::new(());
+
+/// Where git is told to look for its hooks: an empty folder of Difflet's, so that none runs.
+static NO_HOOKS: OnceLock<PathBuf> = OnceLock::new();
+
+/// Says where that folder is, once, when the app starts. Left unsaid (the tests), it is made in the temporary folder.
+pub fn set_no_hooks(dir: PathBuf) {
+    let _ = NO_HOOKS.set(dir);
+}
+
+/// Makes sure `dir` is there and empty: a folder with a file in it is no place to find no hooks.
+pub(crate) fn empty_dir(dir: &Path) -> std::result::Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    if entries.next().is_some() {
+        return Err(format!("{} should be empty (git is told to find its hooks there, so that none runs): empty it", dir.display()));
+    }
+    Ok(())
+}
+
+fn no_hooks() -> std::result::Result<&'static Path, String> {
+    let dir = NO_HOOKS.get_or_init(|| std::env::temp_dir().join(format!("difflet-no-hooks-{}", std::process::id())));
+    empty_dir(dir)?;
+    Ok(dir)
+}
 
 fn command(program: &str) -> Command {
     let mut command = Command::new(program);
@@ -52,10 +78,12 @@ fn kill_tree(pid: u32) {
     let _ = command("kill").args(["-9", &pid.to_string()]).output();
 }
 
-fn git(dir: &Path, args: &[&str]) -> std::result::Result<String, String> {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> std::result::Result<String, String> {
+    let hooks = format!("core.hooksPath={}", no_hooks()?.display());
     let child = command("git")
-        // Checkouts sit deep in the clone: paths past 260 characters must still work
-        .args(["-c", "core.longpaths=true", "-C"])
+        // Checkouts sit deep in the clone: paths past 260 characters must still work. No hook of the repository's and
+        // no file watcher of its configuration runs, in this command or in the ones git starts for it
+        .args(["-c", "core.longpaths=true", "-c", &hooks, "-c", "core.fsmonitor=false", "-C"])
         .arg(dir)
         .args(args)
         .spawn()
@@ -141,7 +169,7 @@ fn ssh_host_ok(host: &str, connector: &Connector) -> bool {
 }
 
 /// The top of the clone at `folder`, after checking that its `origin` is `repo` on the connector's host.
-fn check_clone(folder: &Path, connector: &Connector, repo: &str) -> Result<PathBuf> {
+pub(crate) fn check_clone(folder: &Path, connector: &Connector, repo: &str) -> Result<PathBuf> {
     let top = git(folder, &["rev-parse", "--show-toplevel"]).map_err(|_| AppError::new("git", "This folder isn't a git repository"))?;
     let top = PathBuf::from(top);
     // As configured: `remote get-url` would apply `insteadOf` rewrites
@@ -154,18 +182,22 @@ fn check_clone(folder: &Path, connector: &Connector, repo: &str) -> Result<PathB
 }
 
 /// A branch name git and Sprocket both accept, that can't be taken for an option or climb out of `refs/`.
-fn check_base_ref(base: &str) -> Result<()> {
-    let ok = !base.is_empty()
-        && !base.starts_with(['-', '/', '.'])
-        && !base.ends_with(['/', '.'])
-        && !base.contains("..")
-        && !base.contains("//")
-        && !base.ends_with(".lock")
-        && base.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
-    if ok { Ok(()) } else { Err(AppError::invalid("The pull request's base branch has a name the app can't use")) }
+pub(crate) fn check_branch(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && !name.starts_with(['-', '/', '.'])
+        && !name.ends_with(['/', '.'])
+        && !name.contains("..")
+        && !name.contains("//")
+        && !name.ends_with(".lock")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_./".contains(c));
+    if ok { Ok(()) } else { Err(AppError::invalid("This branch has a name the app can't use")) }
 }
 
-fn check_sha(sha: &str) -> Result<()> {
+fn check_base_ref(base: &str) -> Result<()> {
+    check_branch(base).map_err(|_| AppError::invalid("The pull request's base branch has a name the app can't use"))
+}
+
+pub(crate) fn check_sha(sha: &str) -> Result<()> {
     if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(AppError::invalid("Invalid head commit")) }
 }
 
@@ -181,11 +213,21 @@ fn same_place(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Whether `path` is one of the clone's registered worktrees
-fn is_worktree_of(clone: &Path, path: &Path) -> bool {
-    git(clone, &["worktree", "list", "--porcelain"]).is_ok_and(|listing| {
+/// Whether `path` is one of the clone's worktrees, and git works in it there:
+/// - registered with the clone;
+/// - the folder itself under the clone's `.claude/worktrees`, not a link to another place (the clone, say);
+/// - where git finds its work tree. With its `.git` file gone, git would climb to the clone and act on that: a reset
+///   meant for the checkout would then undo your own work.
+pub(crate) fn is_worktree_of(clone: &Path, path: &Path) -> bool {
+    let registered = git(clone, &["worktree", "list", "--porcelain"]).is_ok_and(|listing| {
         listing.lines().filter_map(|l| l.strip_prefix("worktree ")).any(|p| same_place(Path::new(p), path))
-    })
+    });
+    let in_place = || match (std::fs::canonicalize(path), std::fs::canonicalize(clone), path.file_name()) {
+        (Ok(real), Ok(real_clone), Some(name)) => real == real_clone.join(".claude").join("worktrees").join(name),
+        _ => false,
+    };
+    let own = || path.join(".git").is_file() && git(path, &["rev-parse", "--show-toplevel"]).is_ok_and(|top| same_place(Path::new(&top), path));
+    registered && in_place() && own()
 }
 
 #[derive(Serialize, Debug)]
@@ -198,7 +240,7 @@ pub struct Checkout {
     pub stale: bool,
 }
 
-fn prepare(clone: &Path, connector: &Connector, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
+pub(crate) fn prepare(clone: &Path, connector: &Connector, repo: &str, number: u64, head_sha: &str, base_ref: &str, busy: bool) -> Result<Checkout> {
     let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let clone = check_clone(clone, connector, repo)?;
     let pr_ref = format!("+{}:refs/remotes/origin/pr/{number}", connector.head_ref(number));
@@ -222,21 +264,25 @@ fn prepare(clone: &Path, connector: &Connector, repo: &str, number: u64, head_sh
         return Err(AppError::new("git", format!("{folder} exists but isn't a worktree of this clone: move it away first")));
     }
     let at = git(&path, &["rev-parse", "HEAD"]).map_err(git_error)?;
-    if at.eq_ignore_ascii_case(head_sha) {
-        return Ok(Checkout { folder, head_sha: at, stale: false });
-    }
     if busy {
-        return Ok(Checkout { folder, head_sha: at, stale: true });
+        // An agent works in it: it stays as it is, wherever it is
+        let stale = !at.eq_ignore_ascii_case(head_sha);
+        return Ok(Checkout { folder, head_sha: at, stale });
     }
+    // About to be read as the pull request's code (a review, a fix): it must be that code and nothing more, even
+    // when it is already at the head
     let status = git(&path, &["status", "--porcelain", "--untracked-files=all"]).map_err(git_error)?;
     if !status.is_empty() {
         return Err(AppError::new("git", format!("The checkout at {folder} has changes git doesn't know about: it was left as it is")));
+    }
+    if at.eq_ignore_ascii_case(head_sha) {
+        return Ok(Checkout { folder, head_sha: at, stale: false });
     }
     git(&path, &["checkout", "--detach", "--quiet", head_sha]).map_err(|e| git_error(format!("Couldn't move the checkout: {e}")))?;
     Ok(Checkout { folder, head_sha: head_sha.to_string(), stale: false })
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::new("git", e.to_string()))?
 }
 
@@ -325,6 +371,16 @@ mod tests {
     }
 
     #[test]
+    fn looks_for_hooks_only_in_an_empty_folder() {
+        let dir = std::env::temp_dir().join(format!("prr-no-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(empty_dir(&dir).is_ok());
+        std::fs::write(dir.join("pre-push"), "x").unwrap();
+        assert!(empty_dir(&dir).unwrap_err().contains("should be empty"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn takes_only_plain_branch_names_and_full_commits() {
         for ok in ["main", "release/2.1", "feat_x-y.z"] {
             assert!(check_base_ref(ok).is_ok(), "{ok}");
@@ -387,6 +443,12 @@ mod tests {
         let moved = prepare(&clone, &github(), "acme/shop", 7, &second, "main", false).unwrap();
         assert_eq!(moved.head_sha, second);
         assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "three");
+
+        // At the head already, but with something of its own: not to be read as the pull request's code
+        std::fs::write(path.join("notes.txt"), "mine").unwrap();
+        assert!(prepare(&clone, &github(), "acme/shop", 7, &second, "main", false).unwrap_err().message.contains("changes"));
+        assert!(!prepare(&clone, &github(), "acme/shop", 7, &second, "main", true).unwrap().stale);
+        std::fs::remove_file(path.join("notes.txt")).unwrap();
 
         // A head the pull request no longer has
         assert_eq!(prepare(&clone, &github(), "acme/shop", 7, &"0".repeat(40), "main", false).unwrap_err().kind, "moved");

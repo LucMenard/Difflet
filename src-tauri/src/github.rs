@@ -371,7 +371,8 @@ fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>)
         head_ref: text(&pr["headRefName"]),
         head_sha: text(&pr["headRefOid"]),
         base_ref: text(&pr["baseRefName"]),
-        cross_repository: pr["isCrossRepository"].as_bool().unwrap_or(false),
+        // A fork unless the host says it isn't: Fix pushes to the branch only in the repository itself
+        cross_repository: pr["isCrossRepository"].as_bool().unwrap_or(true),
         additions: pr["additions"].as_u64().unwrap_or_default(),
         deletions: pr["deletions"].as_u64().unwrap_or_default(),
         changed_files: pr["changedFiles"].as_u64().unwrap_or_default(),

@@ -47,7 +47,7 @@ impl std::ops::Deref for SprocketHttp {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-struct Connection {
+pub(crate) struct Connection {
     address: String,
     token: String,
 }
@@ -85,7 +85,7 @@ fn load() -> Result<Option<Connection>> {
     }
 }
 
-fn connection() -> Result<Connection> {
+pub(crate) fn connection() -> Result<Connection> {
     load()?.ok_or_else(|| AppError::new("sprocketAuth", "Not signed in to Sprocket: see Settings › Accounts"))
 }
 
@@ -118,7 +118,7 @@ fn local_token() -> Option<String> {
     Entry::new(SPROCKET_SERVICE, SPROCKET_USER).ok()?.get_password().ok()
 }
 
-async fn send(http: &reqwest::Client, conn: &Connection, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
+pub(crate) async fn send(http: &reqwest::Client, conn: &Connection, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
     let mut request = http.request(method, format!("{}{path}", conn.address)).bearer_auth(&conn.token);
     if let Some(body) = body {
         request = request.json(&body);
@@ -219,6 +219,20 @@ pub async fn sprocket_runs(http: tauri::State<'_, SprocketHttp>, db: tauri::Stat
     send(&http, &connection()?, Method::GET, &path, None).await
 }
 
+/// Whether a run is going on the pull request (a review or a fix, working or waiting for an approval), as Sprocket says
+/// now: what the interface read a moment ago doesn't count. Any state that isn't known to be an end counts as going.
+pub(crate) async fn run_going(http: &reqwest::Client, connector: &Connector, repo: &str, number: u64) -> Result<bool> {
+    let path = format!("/v1/runs?pr={}", query_value(&sprocket_key(connector, repo, number))?);
+    let runs = send(http, &connection()?, Method::GET, &path, None).await?;
+    let list = runs.as_array().ok_or_else(|| error("Sprocket's list of runs can't be read"))?;
+    Ok(list.iter().any(|run| !run_ended(run["state"].as_str())))
+}
+
+/// The states in which Sprocket leaves a run that has ended
+fn run_ended(state: Option<&str>) -> bool {
+    matches!(state, Some("passed" | "failed" | "cancelled" | "interrupted"))
+}
+
 /// Sprocket's ids: hexadecimal
 fn valid_id(id: &str, what: &str) -> Result<()> {
     if id.is_empty() || id.len() > 64 || !id.chars().all(|c| c.is_ascii_alphanumeric()) {
@@ -254,20 +268,20 @@ pub async fn sprocket_show_run(http: tauri::State<'_, SprocketHttp>, run_id: Str
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequest {
-    connector: String,
-    repo: String,
-    number: u64,
-    title: String,
-    head_sha: String,
-    base_ref: String,
+    pub(crate) connector: String,
+    pub(crate) repo: String,
+    pub(crate) number: u64,
+    pub(crate) title: String,
+    pub(crate) head_sha: String,
+    pub(crate) base_ref: String,
 }
 
 /// Characters that hide or reorder text, which Sprocket refuses in a title: replaced by a space.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{00AD}' | '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }
 
-fn clean_title(title: &str) -> String {
+pub(crate) fn clean_title(title: &str) -> String {
     let plain: String = title.chars().map(|c| if hidden(c) { ' ' } else { c }).collect();
     let words: Vec<&str> = plain.split_whitespace().collect();
     let joined = words.join(" ");
@@ -288,7 +302,7 @@ pub fn sprocket_key(connector: &Connector, repo: &str, number: u64) -> String {
 impl PullRequest {
     /// As Sprocket takes it, at the commit the checkout is at. On github.com it is what Sprocket always took; elsewhere
     /// it also says the host and the kind (GitHub or GitLab), which an older Sprocket refuses rather than misreads.
-    fn json(&self, connector: &Connector, checkout: &Checkout) -> Result<Value> {
+    pub(crate) fn json(&self, connector: &Connector, checkout: &Checkout) -> Result<Value> {
         let mut v = json!({
             "repo": self.repo,
             "number": self.number,
@@ -305,7 +319,7 @@ impl PullRequest {
     }
 
     /// Its connector, and its checkout made or moved
-    async fn checkout(&self, db: &Db, busy: bool) -> Result<(Connector, Checkout)> {
+    pub(crate) async fn checkout(&self, db: &Db, busy: bool) -> Result<(Connector, Checkout)> {
         let connector = connector_for(db, &self.connector, &self.repo, self.number)?;
         let checkout = checkout_for(db, &connector, &self.repo, self.number, &self.head_sha, &self.base_ref, busy).await?;
         Ok((connector, checkout))
@@ -313,7 +327,7 @@ impl PullRequest {
 }
 
 /// A workflow's or an agent type's id: what Sprocket names its files with
-fn valid_name(name: &str, what: &str) -> Result<()> {
+pub(crate) fn valid_name(name: &str, what: &str) -> Result<()> {
     if name.is_empty() || name.len() > 100 || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
         return Err(AppError::invalid(format!("Invalid {what}")));
     }
@@ -332,9 +346,23 @@ pub struct StartReview {
 
 /// Makes or moves the pull request's checkout, then starts a review workflow on it.
 #[tauri::command]
-pub async fn sprocket_start_review(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'_, Db>, review: StartReview) -> Result<Value> {
+pub async fn sprocket_start_review(
+    http: tauri::State<'_, SprocketHttp>,
+    db: tauri::State<'_, Db>,
+    working: tauri::State<'_, crate::fix::Working>,
+    review: StartReview,
+) -> Result<Value> {
     valid_name(&review.workflow, "workflow")?;
     let conn = connection()?;
+    // A fix that wasn't pushed or discarded is in the checkout: a review would read it as the pull request's code.
+    // Looked at and started in one step, so a fix can't start in between
+    let pr = &review.pull_request;
+    let waiting = connector_for(&db, &pr.connector, &pr.repo, pr.number)?;
+    let key = pr_key(&waiting, &pr.repo, pr.number);
+    let _one_at_a_time = working.claim(&key)?;
+    if db.fix(&key)?.is_some() {
+        return Err(AppError::new("fixPending", "A fix is going or waiting on this pull request: push or discard it first"));
+    }
     let (connector, checkout) = review.pull_request.checkout(&db, review.busy).await?;
     let body = json!({
         "workflow": review.workflow,
@@ -477,6 +505,9 @@ mod tests {
         let port = Connector { web: "https://gitlab.acme.net:8443".into(), ..lab };
         assert_eq!(sprocket_key(&port, "a/b", 3), "gitlab.acme.net:8443/a/b#3");
 
+        // Only a state known to be an end is one: a run in a state this app has never heard of is still going
+        assert!(["passed", "failed", "cancelled", "interrupted"].iter().all(|s| run_ended(Some(s))));
+        assert!(![Some("running"), Some("waiting"), Some("queued"), Some("paused"), None].iter().any(|s| run_ended(*s)));
         assert!(valid_name("review-a-pull-request", "workflow").is_ok());
         assert!(valid_name("../x", "workflow").is_err());
         assert_eq!(clean_title(" \u{0007} "), "(no title)");

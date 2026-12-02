@@ -13,10 +13,12 @@ import { useApp, type PrTab } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { AgentReview } from './AgentReview'
 import { FilesTab } from './FilesTab'
+import { FixSection } from './Fix'
+import { FixContext } from './fixOffer'
 import { ReviewButton } from './ReviewButton'
 import { Threads } from './Threads'
 import { YourReview } from './YourReview'
-import { usePr } from './usePr'
+import { useFixOfferFor, usePr } from './usePr'
 
 const REVIEW_STATES: Record<string, string> = {
   APPROVED: 'approved',
@@ -85,8 +87,18 @@ function Description({ pr }: { pr: PrDetail }) {
   )
 }
 
+/** The pull request picked. Its cards (a finding, a thread, in either tab) read from here whether Fix is offered. */
 export function PrPane({ id }: { id: PrId }) {
   const state = usePr(id)
+  const fixOffer = useFixOfferFor(state, state.detail.data)
+  return (
+    <FixContext.Provider value={fixOffer}>
+      <Pane id={id} state={state} />
+    </FixContext.Provider>
+  )
+}
+
+function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   const { detail } = state
   const queryClient = useQueryClient()
   const explain = useApp((s) => s.explain)
@@ -106,7 +118,7 @@ export function PrPane({ id }: { id: PrId }) {
   const pr = detail.data
 
   const refresh = () => {
-    for (const what of ['pr', 'files', 'runs']) void queryClient.invalidateQueries({ queryKey: [what, ...prKey(id)] })
+    for (const what of ['pr', 'files', 'runs', 'fix']) void queryClient.invalidateQueries({ queryKey: [what, ...prKey(id)] })
   }
 
   // What still waits on the Overview: open threads, and the agent's findings you haven't dismissed (with Sprocket)
@@ -189,6 +201,7 @@ export function PrPane({ id }: { id: PrId }) {
             )}
             <Description pr={pr} />
             {/* Without Sprocket, what it offers isn't there at all */}
+            {state.connected && <FixSection state={state} pr={pr} />}
             {state.connected && <AgentReview state={state} pr={pr} />}
             <Threads id={id} pr={pr} />
           </div>

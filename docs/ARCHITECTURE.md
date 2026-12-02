@@ -20,7 +20,7 @@ first and how.
 
 **Status:** built so far: connectors (GitHub, GitHub Enterprise, GitLab), the list, the pull request pane with its
 Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette, drag
-and drop. Not built: Fix, automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
+and drop, Fix. Not built: automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
 made-up data.
 
 ## Decisions (2026-11-30)
@@ -30,7 +30,7 @@ made-up data.
 | Shell | Tauri 2 (Rust) + React 19 + TypeScript, the same stack as Tracket and Sprocket (Vite, Tailwind, shadcn, Zustand, TanStack Query). |
 | Code hosts | Connectors (2026-12-01, [ADR 0002](adr/0002-connectors-for-several-hosts.md)): GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, several at once, each with its own token in Credential Manager. Only the Rust side reads them. |
 | Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. Difflet has no agent runtime of its own. |
-| GitHub writes | Only Difflet writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. |
+| GitHub writes | Only Difflet writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. Fix keeps to it (2026-12-02): its agent changes files, and Difflet pushes. |
 | First slice | The PR list, the review pane, **Review** (a Sprocket workflow on the PR) and **Explain** (a quick question). |
 | Sprocket changes | Three staged pull requests on Sprocket (see [Changes to Sprocket](#changes-to-sprocket)). |
 | Platform | Windows only, like the other two apps. |
@@ -43,8 +43,10 @@ made-up data.
 - **Finding**: what a reviewer agent reports. It has a severity (High, Medium, Low), a title, a place (file, line or
   range, or the whole PR) and a body, and sometimes a suggested change.
 - **Thread**: a review comment a person left on GitHub, with its replies.
-- **Item**: a finding or a thread. Both get the same actions: *Explain*, *Post* (for a finding) or *Reply* (for a
-  thread), and *Dismiss*. *Fix* joins them later.
+- **Item**: a finding or a thread. Both get the same actions: *Explain*, *Fix*, *Post* (for a finding) or *Reply*
+  (for a thread), and *Dismiss*.
+- **Fix**: an agent's change to the checkout for one item, waiting for you to push or discard it. One at a time per
+  PR.
 - **Question**: one quick read-only exchange with an agent about an item, a line, a file or the whole PR. It is not a
   run: no steps, no approvals. You can ask follow-ups, which continue the same agent session.
 - **Checkout**: the local folder where agents read the PR's code: a git worktree of the repository at the PR's head.
@@ -104,10 +106,12 @@ closed and neither token reaches the WebView.
   - the base branch fetched too, as `origin/<baseRef>`, which is what Sprocket tells agents to diff against
     (`git diff origin/<baseRef>...HEAD`);
   - made again at the new head when the PR has moved, unless an agent is working in it;
-  - never touched when it has changes git doesn't know about (the same rule as Tracket's Start working).
+  - never touched when it has changes git doesn't know about (the same rule as Tracket's Start working), and then
+    not given to a review or a fix either;
+  - with git's hooks off for every command (see [Fix](#fix)).
 
-  A detached HEAD is enough for reading. Fix will need a branch that tracks the PR's head, and forks will make that
-  harder. That is a reason to leave Fix for later.
+  A detached HEAD is enough for Fix too: its commit is made on it and pushed as `HEAD:refs/heads/<headRef>`. A PR
+  from a fork has its branch in another repository, which `origin` isn't: Fix is refused there.
 - **SQLite** (`rusqlite`). It keeps what is ours: your draft comments, items you dismissed (with a reason), which
   finding became which GitHub comment, the questions and their answers, the repository mapping. Findings themselves stay in Sprocket.
 
@@ -156,13 +160,14 @@ The screens follow the canvas:
    | Dragged | Targets | Later |
    | --- | --- | --- |
    | A PR | The review workflows Sprocket offers for PRs, *Explain*, *Comment…*, *Approve…*, *Request changes…*, *Open in the browser* | *Request a reviewer*, *Link to Jira ticket* |
-   | A finding | *Explain it*, *Add to your review*, *Show in the diff*, *Dismiss* (or *Restore*) | *Ask Builder to fix*, *Find it elsewhere*, *Create Jira ticket* |
-   | A thread | *Explain it*, *Reply*, *Open in the browser* | *Fix it* |
+   | A finding | *Explain it*, *Ask an agent to fix it*, *Add to your review*, *Show in the diff*, *Dismiss* (or *Restore*) | *Find it elsewhere*, *Create Jira ticket* |
+   | A thread | *Explain it*, *Ask an agent to fix it*, *Reply*, *Open in the browser* | |
    | A file | *Explain this file*, *Mark as viewed* (or not viewed) | *Review only this file*, *Write tests for it*, *Ask the code owner* |
 
    Every action is also a button or a menu entry. Dragging is a shortcut, never the only way.
 
-   - A drop never posts: the decisions open the submit dialog, *Reply* opens its box, a finding goes to your drafts.
+   - A drop never posts: the decisions open the submit dialog, *Reply* opens its box, a finding goes to your drafts,
+     and the fix target opens the form that asks before a fix starts.
    - The targets of a finding, a thread or a file are made where it is picked up, from the handlers of its buttons,
      so a drop does what the button does (a target that can't be used is shown dimmed, with the reason). A PR's are
      worked out while it is dragged: the workflows are asked from Sprocket then.
@@ -215,6 +220,71 @@ What keeps the reviewers from writing to the PR:
 4. The question and its answers are saved with the item, so you don't pay for the same explanation twice.
 
 An explanation never changes a file. Sprocket runs it with read-only tools whatever the agent type allows (see S3).
+
+### Fix
+
+Built on 2026-12-02. The canvas has Builder push a commit to the PR's branch by itself; here the agent changes files
+and you push, so that only Difflet writes to the host, and only on a click.
+
+1. *Fix* on a finding or a thread (or its grip dropped on *Ask an agent to fix it*) opens a form: what you may add
+   for the agent, and *Start the fix*. A fix costs money and changes the checkout, so nothing starts by the click on
+   *Fix* alone.
+2. Difflet's Rust side (`fix.rs`) refuses unless: no fix is kept for this PR, Sprocket says no run is going on it,
+   the host says the PR is open, not from a fork, and still at the commit the interface shows. It then brings the
+   checkout to that commit (it must have no change of its own), keeps the fix in `fixes` (the PR, the commit it
+   starts from, the item), and starts the run: `POST /v1/runs` with the workflow, the PR, the folder and `request`
+   (the finding with its place and text, or the thread's comments, then what you added).
+3. The workflow is Sprocket's: any workflow that is both offered on PRs and runs what it is asked
+   (`offerForPullRequests` and `forRequests`), the one chosen in Settings or the first. Sprocket ships *Fix on a
+   pull request*: the `fixer` changes files and is told not to commit, push or run the code. On a PR every change and
+   every command waits for your approval in Sprocket (S1), and the Fix card says so with *Open in Sprocket*. Without
+   such a workflow there is no *Fix* button.
+4. A fix is a run on the PR like a review, told apart by its `request`. The latest review is the latest run without
+   one; an agent working (`busy`) is any run going. While a fix is kept, no review and no other fix starts on the PR:
+   a review would read the agent's change as the PR's code.
+5. Once the run has ended (passed, failed or stopped), the Fix card reads the change: `git add --intent-to-add`, then
+   `git diff <the commit it started from>`, so new files and what the agent committed anyway are in it. Nothing is
+   hidden or run for it: `--text` (a `.gitattributes` of the PR can't have a file shown as "binary"),
+   `--no-ext-diff`, `--no-textconv`. You get the files, the diff, what the agent says (as its word, not checked), and
+   a commit message to edit. A change that can't be shown whole is said to be so, and can't be pushed from here:
+   content that isn't text, a repository inside the repository, a diff past 300 000 characters.
+6. *Push* asks once more, then: Sprocket must say no run is going, the host that the PR is still open, not from a
+   fork and at the commit the fix started from; `origin` must have one address and no other one to push to; and the
+   change must still be the one shown (its mark, a hash of the whole diff, is computed again). Then:
+   - `git add --all`, `git reset --soft <that commit>`, `git commit` as you: one commit of yours on the commit the
+     fix started from. Commits the agent made itself are folded into it, so none of its history is pushed (a file
+     added then removed, a merge).
+   - `git push --force-with-lease=refs/heads/<headRef>:<that commit> origin HEAD:refs/heads/<headRef>`: the host takes
+     it only while the branch is exactly at that commit. So it adds one commit to the PR's branch, and can neither
+     make a branch nor move one someone else pushed to. No tags, no submodules.
+   - The branch's name is checked like the base's (letters, digits, `-_./`), or Fix is refused.
+   The fix is then forgotten, and the pane reads the PR again: it has a new commit, and the findings made before it
+   show as outdated.
+7. *Discard* asks once, then puts the checkout back on the commit the fix started from (`git reset --hard`,
+   `git clean -ffdx`: ignored files and nested repositories too, which no `status` would ever show) and forgets the
+   fix.
+
+What holds it together, in `fix.rs` and `checkout.rs`:
+
+- **No hook of the repository runs.** Every git command of the app goes through `checkout::git`, which sets
+  `core.hooksPath` to an empty folder of Difflet's (checked to be empty each time) and `core.fsmonitor=false`. A clone
+  whose hooks are a tracked folder (husky) would otherwise run the PR author's script as you, on a `status`, a
+  `checkout` or a `commit`. This covers the checkouts made for reviews and questions too. Cost: a repository that
+  uploads Git LFS objects from its `pre-push` hook doesn't upload them for a fix.
+- **The checkout is the PR's own.** Before any command in it: registered as a worktree of the clone, the folder itself
+  under `.claude/worktrees` (not a link elsewhere), with its `.git` file, and where git finds its work tree. Without
+  that, a checkout whose `.git` file is gone would send `git reset --hard` to your clone.
+- **One step at a time per PR** (`fix::Working`): starting a review, starting a fix, pushing and discarding each claim
+  the PR from their first look to their last call, so two can't both find the way clear.
+- **A run is going unless Sprocket says it ended** (passed, failed, cancelled, interrupted): a state this app
+  doesn't know counts as going.
+- **A fork unless the host says it isn't**: a missing answer counts as a fork.
+- **A checkout with changes of its own is never read as the PR's code**: `prepare` refuses it for a review or a fix,
+  even when it is already at the head.
+- **Relied on, not checked here:** Sprocket keeps the agent's writes to what you approve. What an agent writes
+  outside the checkout (the clone's git configuration, say) is neither shown nor undone by Difflet.
+- **Not covered:** a run started on the PR from Sprocket's own window between Difflet's last look and its push; file
+  names with odd characters, shown as git quotes them.
 
 ### Post and submit
 
@@ -289,6 +359,12 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
   an open decision.
 - Tracket can use it later for "ask about this ticket".
 
+**Fix: a workflow, no new call.** On Sprocket's branch `fix-a-pull-request` (2026-12-02).
+- The *Fix on a pull request* example workflow, with both `offerForPullRequests` and `forRequests`. A Sprocket set up
+  before it gets it by copying the file into its workflows folder, or by ticking both boxes on a workflow of its own.
+- `GET /v1/workflows?offered=true` (Tracket's list) leaves such a workflow out: Tracket takes the first workflow that
+  runs requests for its "Ask an agent".
+
 ## What Difflet calls
 
 | Where | Call | For |
@@ -302,10 +378,13 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 | Sprocket | `POST /v1/runs`, `GET /v1/runs?pr=`, `GET /v1/runs/{id}/findings` | Review |
 | Sprocket | `POST /v1/runs/{id}/cancel`, `POST /v1/jobs/{id}/retry`, `POST /v1/runs/{id}/show` | Run actions, "Open in Sprocket" |
 | Sprocket | `POST /v1/questions`, `GET /v1/questions/{id}`, follow-ups, cancel | Explain |
+| Sprocket | `POST /v1/runs` with `request`, `GET /v1/runs?pr=` | Fix: start, and whether a run is going before a start, a push or a discard |
+| git | `commit`, `push origin HEAD:refs/heads/<headRef>` (no hooks, only while the branch hasn't moved) | Fix: pushing the change you read |
 
 ## Your data
 
-- **To GitHub:** what you post: comments, replies, review decisions. Nothing else is written.
+- **To GitHub:** what you post: comments, replies, review decisions, and the commit of a fix you push (with git, as
+  you). Nothing else is written.
 - **To Sprocket:** the PR's repository, number, title, link, head commit and base branch, the checkout folder, and the
   text of the item you ask about with its diff hunk. Sprocket's agents read the checkout on disk and send what they
   need to Anthropic, as for any Claude Code session.
@@ -314,8 +393,8 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 
 ## Later
 
-- **Fix**: *Ask Builder to fix* on a finding or a thread. It needs a checkout on a branch that tracks the PR's head,
-  a fixer that pushes a commit (so a git push the user allows), and handling for PRs from forks.
+- Fix on PRs from forks (a push to the fork, where its owner lets maintainers), *Fix all High findings* in one run,
+  and a review started by itself after a push (the canvas's *Re-review*).
 - File actions: *Write tests for it*, *Ask the code owner*.
 - *Find it elsewhere* across repositories, *Create Jira ticket* through Tracket.
 - Dismissals that teach the reviewer, Windows notifications, a push stream from Sprocket instead of polling.

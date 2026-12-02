@@ -19,7 +19,7 @@ import { useStartReview, usePr } from '@/features/pr/usePr'
 import { messageOf, type ListPart, type PrId, type PrSummary } from '@/lib/api'
 import { useLayout } from '@/lib/layout'
 import { openLink } from '@/lib/links'
-import { prKey, useConnectors, useWorkflows } from '@/lib/queries'
+import { prKey, reviewWorkflows, useConnectors, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
@@ -223,8 +223,8 @@ function PaletteForPr({ id, onClose }: { id: PrId; onClose: () => void }) {
   if (pr) {
     const open = pr.state === 'OPEN'
     // What Sprocket offers is listed only when it answers
-    if (state.connected && open && !state.busy) {
-      for (const w of workflows.data ?? []) {
+    if (state.connected && open && !state.busy && !state.fix.data) {
+      for (const w of reviewWorkflows(workflows.data)) {
         actions.push({
           id: `review-${w.id}`,
           title: `Review with Sprocket: ${w.name}`,

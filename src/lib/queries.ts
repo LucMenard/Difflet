@@ -1,7 +1,7 @@
 // The data the screens read, through TanStack Query: what to poll and how often.
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { api, type Connector, type ListTab, type PrId, type PrSummary, type Run } from './api'
+import { api, type Connector, type ListTab, type PrId, type PrSummary, type Run, type Workflow } from './api'
 import { followedRepos, toCheck } from './listing'
 
 export function useConnectors() {
@@ -129,6 +129,16 @@ export function useWorkflows(enabled: boolean) {
   return useQuery({ queryKey: ['workflows'], queryFn: api.workflows, enabled, staleTime: 5 * 60_000 })
 }
 
+/** The workflows that review a pull request: those Sprocket offers for one, but for the ones that run a request */
+export function reviewWorkflows(list: Workflow[] | undefined): Workflow[] {
+  return (list ?? []).filter((w) => !w.forRequests)
+}
+
+/** The workflows Fix can start: offered for pull requests, and running what they are asked */
+export function fixWorkflows(list: Workflow[] | undefined): Workflow[] {
+  return (list ?? []).filter((w) => w.forRequests)
+}
+
 /** A run that is still going: its review is polled every few seconds */
 export function isActive(run: Run | undefined): boolean {
   return !!run && (run.state === 'running' || run.state === 'waiting')
@@ -139,8 +149,19 @@ export function useRuns(id: PrId, enabled: boolean) {
     queryKey: ['runs', ...prKey(id)],
     queryFn: () => api.runs(id),
     enabled,
-    refetchInterval: (query) => (isActive(query.state.data?.[0]) ? 4000 : 60_000),
+    // Any of them going (a review, a fix): they aren't all the latest
+    refetchInterval: (query) => (query.state.data?.some(isActive) ? 4000 : 60_000),
   })
+}
+
+/** The fix going on or waiting on the pull request, kept by Difflet */
+export function useFix(id: PrId, enabled: boolean) {
+  return useQuery({ queryKey: ['fix', ...prKey(id)], queryFn: () => api.fix(id), enabled })
+}
+
+/** What the fix changed in the checkout, read once its agent has ended (`stamp`: its run and how it ended) */
+export function useFixChange(id: PrId, enabled: boolean, stamp: string) {
+  return useQuery({ queryKey: ['fix-change', ...prKey(id), stamp], queryFn: () => api.fixChange(id), enabled, retry: false, staleTime: 0 })
 }
 
 /** A run's findings, read again when its count changes (lists of runs carry only the count) */
