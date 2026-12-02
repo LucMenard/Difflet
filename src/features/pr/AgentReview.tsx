@@ -1,10 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { dragSource, useDragging } from '@/features/drag/source'
 import { api, messageOf, type Finding, type Job, type PrDetail, type Run, type Severity } from '@/lib/api'
 import { showsLine } from '@/lib/diff'
+import type { DropTarget } from '@/lib/drag'
 import { draftFromFinding } from '@/lib/drafting'
 import { prKey, useDrafts } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -89,9 +92,43 @@ function FindingCard({
   const [withSuggestion, setWithSuggestion] = useState(false)
   const [reason, setReason] = useState('')
   const dismissed = dismissedReason !== undefined
+  const key = `finding:${finding.id}`
+  const dragging = useDragging(key)
+  // Where it can be dropped: what the buttons of this card do, as they stand when the drag starts
+  const targets = (): DropTarget[] => [
+    { id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'Why it matters and how to fix it', tone: 'agents', run: onExplain },
+    ...(dismissed
+      ? [{ id: 'restore', group: 'Review', name: 'Restore', help: 'Show it among the findings again', tone: 'plain', run: onRestore } satisfies DropTarget]
+      : [
+          {
+            id: 'post',
+            group: 'Review',
+            name: 'Add to your review',
+            help: withSuggestion ? 'As a comment with its suggested change, sent when you submit' : 'As a comment on its line, sent when you submit',
+            tone: 'review',
+            off: drafted ? 'Already in your review' : outdated ? 'Outdated: the line it was about changed' : undefined,
+            run: () => onPost(withSuggestion),
+          } satisfies DropTarget,
+          ...(onShow ? [{ id: 'show', group: 'Review', name: 'Show in the diff', help: where(finding), tone: 'plain', run: onShow } satisfies DropTarget] : []),
+          { id: 'dismiss', group: 'Review', name: 'Dismiss', help: 'Hide it here: you can restore it', tone: 'plain', run: () => onDismiss(null) } satisfies DropTarget,
+        ]),
+  ]
   return (
-    <li className={cn('flex flex-col gap-1.5 border-b px-4 py-3 last:border-b-0', dismissed && 'opacity-60')}>
+    <li className={cn('flex flex-col gap-1.5 border-b px-4 py-3 last:border-b-0', dismissed && 'opacity-60', dragging && 'opacity-45')}>
       <div className="flex items-start gap-2">
+        {/* Only the grip drags, so the card's text can still be selected */}
+        <span
+          {...dragSource(
+            () => ({ kind: 'item', key, title: `“${finding.title}”`, subtitle: `${SEVERITY[finding.severity].label} finding · ${where(finding)}`, targets: targets() }),
+            finding.title,
+            (grip) => grip.closest('li'),
+          )}
+          title="Drag to explain, post or dismiss"
+          aria-hidden
+          className="-ml-2.5 flex h-5 shrink-0 cursor-grab items-center text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="size-3.5" />
+        </span>
         <SeverityBadge severity={finding.severity} />
         <span className="min-w-0 flex-1 text-sm font-medium">{finding.title}</span>
         <div className="flex shrink-0 gap-1">

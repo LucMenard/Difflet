@@ -305,7 +305,14 @@ function grow(entry: { q: Question; started: number }): Question {
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** How many times each command was called, for the checks that drive this in a browser */
+const calls: Record<string, number> = {}
+;(globalThis as { __fixtureCalls?: Record<string, number> }).__fixtureCalls = calls
+/** The reviews started here, by pull request: they are running */
+const started = new Map<string, Run>()
+
 export async function answer(command: string, args: Record<string, unknown>): Promise<unknown> {
+  calls[command] = (calls[command] ?? 0) + 1
   await wait(150)
   switch (command) {
     case 'connectors_list':
@@ -398,16 +405,25 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'settings':
       return { reviewWorkflow: 'review-a-pull-request' }
     case 'sprocket_session':
+      // `?sprocket=off` shows the app as it is without Sprocket
+      if (new URLSearchParams(globalThis.location?.search ?? '').get('sprocket') === 'off') return null
+      return { address: 'http://127.0.0.1:47821', reachable: true, version: '0.9.0', agentsReady: true, message: null }
     case 'sprocket_sign_in':
       return { address: 'http://127.0.0.1:47821', reachable: true, version: '0.9.0', agentsReady: true, message: null }
     case 'sprocket_workflows':
       return [{ id: 'review-a-pull-request', name: 'Review a pull request', description: 'Reviews for bugs and security holes.' }]
-    case 'sprocket_runs':
-      return args.number === 412 ? [run] : []
+    case 'sprocket_runs': {
+      const now = started.get(`${args.repo}#${args.number}`)
+      return [...(now ? [now] : []), ...(args.number === 412 ? [run] : [])]
+    }
     case 'sprocket_findings':
       return findings
-    case 'sprocket_start_review':
-      return { ...run, id: 'r132', number: 132, state: 'running', findingCount: 0 }
+    case 'sprocket_start_review': {
+      const review = args.review as { pullRequest: { repo: string; number: number } }
+      const now: Run = { ...run, id: `r${132 + started.size}`, number: 132 + started.size, state: 'running', endedAt: null, findingCount: 0 }
+      started.set(`${review.pullRequest.repo}#${review.pullRequest.number}`, now)
+      return now
+    }
     case 'sprocket_ask': {
       const ask = args.ask as { item: string; agentType: string; question: string; fromJob: string | null }
       const id = `q${questions.size + 1}`

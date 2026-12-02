@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Resizer } from '@/components/Resizer'
 import { TitleBar } from '@/components/TitleBar'
+import { DropOverlay } from '@/features/drag/DropOverlay'
 import { ExplainPanel } from '@/features/explain/ExplainPanel'
 import { PrList } from '@/features/list/PrList'
 import { CommandPalette } from '@/features/palette/CommandPalette'
@@ -50,7 +51,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <TitleBar />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
         {side && (
           <>
             <aside style={{ width: sideW }} className="flex max-w-full shrink-0 flex-col" aria-label="Pull requests">
@@ -69,6 +70,7 @@ export default function App() {
             <ExplainPanel key={`${picked.connector}/${picked.repo}#${picked.number} ${itemKey(explaining)}`} id={picked} item={explaining} />
           </>
         )}
+        <DropOverlay />
       </div>
       {paletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsDialog />}

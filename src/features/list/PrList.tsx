@@ -2,8 +2,10 @@ import { ChevronDown, GitMerge, GitPullRequest, GitPullRequestDraft, ListFilter,
 import { useMemo, type ReactNode } from 'react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { dragSource, useDragging } from '@/features/drag/source'
 import { messageOf, type Connector, type Label, type ListTab, type PrSummary } from '@/lib/api'
 import { CHECKS } from '@/lib/checks'
+import { keyOf } from '@/lib/drag'
 import { ago } from '@/lib/dates'
 import { useListPrefs } from '@/lib/listPrefs'
 import { activeCount, checksOf, facets, filterList, ORDERS, prKeyOf, sortList, type CiFilter, type Filters, type Order } from '@/lib/listing'
@@ -66,8 +68,10 @@ function CiChip({ state }: { state: string | null }) {
 }
 
 function Row({ pr, checks, connector, current, onPick }: { pr: PrSummary; checks: string | null; connector: Connector | undefined; current: boolean; onPick: () => void }) {
+  const dragging = useDragging(`pr:${keyOf(pr)}`)
   return (
-    <li>
+    // The row drags as a whole: its link is what another app would get
+    <li {...dragSource(() => ({ kind: 'pr', pr }), pr.url)} className={cn(dragging && 'opacity-45')}>
       <button
         type="button"
         onClick={onPick}

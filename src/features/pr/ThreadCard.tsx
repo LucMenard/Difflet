@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, GripVertical } from 'lucide-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { dragSource, useDragging } from '@/features/drag/source'
 import { api, messageOf, type PrId, type Thread } from '@/lib/api'
 import { ago } from '@/lib/dates'
+import type { DropTarget } from '@/lib/drag'
 import { openLink } from '@/lib/links'
 import { prKey, useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -79,9 +81,51 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
   const open = chosen ?? !thread.resolved
   const first = thread.comments[0]
   const others = thread.comments.length - 1
+  const link = first?.url && /^https:\/\//i.test(first.url) ? first.url : null
+  const key = `thread:${thread.id}`
+  const dragging = useDragging(key)
+  // Where it can be dropped: what the buttons of this card do
+  const targets = (): DropTarget[] => [
+    ...(ready ? [{ id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'What it is about and how to answer it', tone: 'agents', run: () => explain({ kind: 'thread', thread }) } satisfies DropTarget] : []),
+    ...(canReply
+      ? [
+          {
+            id: 'reply',
+            group: 'Thread',
+            name: 'Reply',
+            help: 'Opens the box to answer it',
+            tone: 'review',
+            run: () => {
+              setChosen(true)
+              setReplying(true)
+            },
+          } satisfies DropTarget,
+        ]
+      : []),
+    ...(link ? [{ id: 'browser', group: 'Thread', name: 'Open in the browser', help: 'On its host', tone: 'plain', run: () => openLink(link) } satisfies DropTarget] : []),
+  ]
   return (
-    <div className="flex flex-col gap-2 font-sans" data-thread={thread.id}>
+    <div className={dragging ? 'flex flex-col gap-2 font-sans opacity-45' : 'flex flex-col gap-2 font-sans'} data-thread={thread.id}>
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        {/* Only the grip drags, so what people wrote can still be selected */}
+        <span
+          {...dragSource(
+            () => ({
+              kind: 'item',
+              key,
+              title: `the thread by ${first?.author ?? 'someone'}`,
+              subtitle: `${thread.path}${thread.line ? `:${thread.line}` : ''} · ${others === 0 ? '1 comment' : `${others + 1} comments`}`,
+              targets: targets(),
+            }),
+            link ?? thread.path,
+            (grip) => grip.closest('[data-thread]'),
+          )}
+          title="Drag to explain or reply"
+          aria-hidden
+          className="-ml-1.5 flex h-5 shrink-0 cursor-grab items-center text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
+        >
+          <GripVertical className="size-3.5" />
+        </span>
         {where}
         {thread.outdated && <span className="rounded bg-muted px-1.5">outdated</span>}
         {thread.resolved && <span className="rounded bg-muted px-1.5">resolved</span>}
@@ -117,8 +161,8 @@ export function ThreadCard({ id, thread, canReply, where }: { id: PrId; thread: 
               Reply
             </Button>
           )}
-          {first?.url && /^https:\/\//i.test(first.url) && (
-            <Button size="icon-xs" variant="ghost" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(first.url)}>
+          {link && (
+            <Button size="icon-xs" variant="ghost" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(link)}>
               <ExternalLink />
             </Button>
           )}

@@ -32,13 +32,16 @@ and [docs/adr](docs/adr).
   the lines you selected with *Ask Reviewer about this*: that answer shows under the line, for you only, until you
   turn it into a comment. The agent only reads.
 - **The command palette** (Ctrl K): find a pull request, or run an action on the one that is open.
+- **Drag and drop**: drag a pull request from the list, a finding or a thread by its grip, or a file from the file
+  list, and drop it on what to do with it: a review workflow, *Explain*, *Approve…*, *Add to your review*,
+  *Dismiss*, *Reply*, *Mark as viewed*… A drop does what the matching button does, and never posts by itself.
 
 The sidebar, the file list and the Explain panel resize by dragging their edge (or with the arrow keys).
 
 Without Sprocket, Difflet is a pull request client and nothing more: reviews by agents, findings and explanations
 aren't shown at all.
 
-Not yet: drag and drop, Fix, automatic reviews.
+Not yet: Fix, automatic reviews.
 
 ## Setting it up
 

@@ -9,16 +9,11 @@ import { openLink } from '@/lib/links'
 import { prKey, useConnectors, useDrafts } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { VERDICTS, verdictsFor } from '@/lib/verdicts'
 import { linesText, showInDiff } from './places'
 import type { usePr } from './usePr'
 
 type PrState = ReturnType<typeof usePr>
-
-const VERDICTS: Record<Verdict, string> = {
-  comment: 'Comment',
-  approve: 'Approve',
-  requestChanges: 'Request changes',
-}
 
 /** The dialog that sends your review: the verdict, the summary, and which of your comments go with it */
 function SubmitDialog({
@@ -243,8 +238,14 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   }
   const outside = filesKnown ? list.filter((d) => d.path && d.line && (filesFailed || !placed(d))).map((d) => d.id) : []
   const open = pr.state === 'OPEN'
-  const verdicts: Verdict[] = gitlab ? ['comment', 'approve'] : ['comment', 'approve', 'requestChanges']
-  const verdict = submitting && verdicts.includes(submitting) ? submitting : null
+  const verdicts = verdictsFor(gitlab)
+  // Never on a closed pull request, however the dialog was asked for
+  const verdict = open && submitting && verdicts.includes(submitting) ? submitting : null
+  // A dialog that can't open is forgotten, not kept for later: it must not appear on its own if things change
+  const refused = !!submitting && !verdict
+  useEffect(() => {
+    if (refused) openSubmit(null)
+  }, [refused, openSubmit])
 
   return (
     <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 py-3">
