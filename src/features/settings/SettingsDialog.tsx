@@ -1,12 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { open as pickFolder } from '@tauri-apps/plugin-dialog'
-import { FolderGit2, KeyRound, ListChecks, Palette, X } from 'lucide-react'
+import { Download, FolderGit2, KeyRound, ListChecks, Palette, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/useAsk'
+import { UpdateSettings } from '@/features/update/UpdateSettings'
 import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/lib/api'
 import { openLink } from '@/lib/links'
 import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
@@ -19,6 +20,7 @@ const SECTIONS = [
   { id: 'repositories', label: 'Repositories', icon: FolderGit2 },
   { id: 'reviews', label: 'Reviews', icon: ListChecks },
   { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'updates', label: 'Updates', icon: Download },
 ] as const
 
 function Heading({ children }: { children: ReactNode }) {
@@ -500,6 +502,7 @@ export function SettingsDialog() {
             {section === 'repositories' && <Repositories />}
             {section === 'reviews' && <Reviews />}
             {section === 'appearance' && <Appearance />}
+            {section === 'updates' && <UpdateSettings />}
           </div>
         </div>
       </div>
