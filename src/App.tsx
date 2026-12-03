@@ -7,6 +7,7 @@ import { PrList } from '@/features/list/PrList'
 import { CommandPalette } from '@/features/palette/CommandPalette'
 import { PrPane } from '@/features/pr/PrPane'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
+import { UpdateNotice } from '@/features/update/UpdateNotice'
 import { itemKey } from '@/lib/items'
 import { useLayout } from '@/lib/layout'
 import { useSprocketReady } from '@/lib/queries'
@@ -51,6 +52,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col bg-background text-foreground">
       <TitleBar />
+      <UpdateNotice />
       <div className="relative flex min-h-0 flex-1">
         {side && (
           <>

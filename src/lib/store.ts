@@ -39,7 +39,7 @@ interface AppState {
   /** The fix just pushed on the pull request shown: said until closed, or until you leave it */
   fixPushed: { key: string; sha: string; branch: string } | null
   settingsOpen: boolean
-  settingsSection: 'accounts' | 'repositories' | 'reviews' | 'appearance'
+  settingsSection: 'accounts' | 'repositories' | 'reviews' | 'appearance' | 'updates'
   pick: (picked: Picked) => void
   unpick: () => void
   setTab: (tab: PrTab) => void

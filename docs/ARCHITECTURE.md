@@ -20,7 +20,8 @@ first and how.
 
 **Status:** built so far: connectors (GitHub, GitHub Enterprise, GitLab), the list, the pull request pane with its
 Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette, drag
-and drop, Fix. Not built: automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
+and drop, Fix, updates from inside the app (the releases on GitHub, signed: see Releasing in the README). Not built:
+automatic reviews. The list has run against a real GitHub Enterprise; the rest only against
 made-up data.
 
 ## Decisions (2026-11-30)
@@ -179,7 +180,7 @@ The screens follow the canvas:
    - The page changes right after `dragstart`, not in it (Chromium would cancel the drag), and the overlay shows
      after 150 ms, so a slip of the mouse on a click shows nothing. It closes on the source's `dragend`, and on the
      window's, on Esc or on a press, should the source be gone by then.
-7. **Settings**: connectors, Sprocket sign-in, repository mapping, the default review workflow.
+7. **Settings**: connectors, Sprocket sign-in, repository mapping, the default review and fix workflows, updates.
 
 ## How the first slice works
 
@@ -390,6 +391,8 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
   need to Anthropic, as for any Claude Code session.
 - **Kept locally:** item state, questions and answers, the repository mapping, in the app's SQLite file. Tokens stay in
   Credential Manager.
+- **To github.com, for updates:** an installed app asks for the latest release when it starts (unless turned off in
+  Settings › Updates): GitHub sees your IP address and nothing else. A development build never asks.
 
 ## Later
 

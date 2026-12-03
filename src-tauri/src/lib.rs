@@ -40,6 +40,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        // Updates from the releases on GitHub, checked against the public key in tauri.conf.json before they run
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(forge::build_http_client())
         .manage(forge::Cache::default())
         .manage(review::Sending::default())
