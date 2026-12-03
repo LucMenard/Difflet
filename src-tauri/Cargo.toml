@@ -1,6 +1,6 @@
 [package]
 name = "difflet"
-version = "0.0.0"
+version = "0.1.0"
 description = "Review GitHub pull requests with Sprocket's agents"
 license = "MIT"
 edition = "2024"
