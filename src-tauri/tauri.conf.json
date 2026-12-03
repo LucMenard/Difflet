@@ -32,7 +32,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM1NzYxMzJDOUExQzRFRTQKUldUa1RoeWFMQk4yTlZ2YTdnRXRiTlgzRDhEeWR2RWpIeWplUU80eVhObllERmdEQ2RmcUNaMWUK",
       "endpoints": ["https://github.com/LucMenard/Difflet/releases/latest/download/latest.json"],
       "windows": { "installMode": "passive" }
     }

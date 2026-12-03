@@ -8,10 +8,17 @@ and [docs/adr](docs/adr).
 
 - **The list**, from every connector at once (GitHub, GitHub Enterprise, GitLab and self-hosted GitLab), in four tabs:
   *To review* (a review is asked of you), *Mine*, *All* (every open pull request of the repositories you follow: those
-  linked in Settings and those of the pull requests you review or wrote) and *Done*. Each row shows its labels and its
-  CI status ("CI passed", "CI running", "CI failed"; not on GitLab yet, whose list doesn't say). *Filter* narrows the
-  list by text, CI, repository, label, author and drafts; the order is by update, creation, repository, author or CI.
-  The tab, the filters and the order are remembered. Ctrl B hides the list; Ctrl K searches it.
+  linked in Settings and those of the pull requests you review or wrote) and *Done*. Pull requests are grouped by
+  repository. Each row says where its pull request stands with an icon: in conflict with its base, changes requested,
+  pending (waiting for a review), approved, mergeable (approved, no conflicts, CI not failing or running) or draft;
+  a second icon gives its CI (passed, running, failed). Hover an icon for its name. Each repository's header counts
+  its pull requests and how many stand where, with the same icons and as a bar. A click on a header folds its pull
+  requests away and keeps the overview; a button folds or unfolds them all. What a host doesn't say isn't guessed:
+  on GitLab only drafts and conflicts are known (its list gives neither approvals nor the pipeline), and a GitHub
+  Enterprise server that refuses the question still gives the CI, with a note. *Filter* narrows the list by text,
+  CI, status (where each icon is named), repository, label, author and drafts; the order is by update, creation, repository, author or CI, and decides
+  which repository comes first. The tab, the filters, the order and what is folded are remembered. Ctrl B hides the
+  list; Ctrl K searches it.
 - **The pull request**, in two tabs:
   - *Overview*: its fields and checks, the agents' review, the open review threads;
   - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in Difflet only: it doesn't change the

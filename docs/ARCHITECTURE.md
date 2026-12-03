@@ -93,9 +93,18 @@ closed and neither token reaches the WebView.
     requests (`GET /repos/{o}/{r}/pulls?state=open`), which is exact, the same on every Enterprise version, and outside
     the search's rate limit (30 a minute). The followed repositories are those linked in Settings and those of the
     PRs in *To review* and *Mine*; never those *All* itself found.
-  - CI status isn't in those answers. It is asked apart, for the open PRs listed, in one GraphQL call per 40
-    (`statusCheckRollup` under aliases): when the host refuses it, the rows show no CI and a note says why, and the list
-    stays. GitLab's list doesn't give the pipeline (only a merge request read alone does), so its rows show none yet.
+  - CI status, reviews and conflicts aren't in those answers. They are asked apart (`pr_checks`), for the open PRs
+    listed, in one GraphQL call per 40, each PR under an alias: `statusCheckRollup`, `reviewDecision` with
+    `latestReviews` (the fields the pane's own query asks for), and `mergeable`. What the reviews add up to is worked
+    out in one place (`review_of` in `github.rs`): GitHub's decision when it has one, else the reviewers' latest
+    reviews, since the decision can be null where no review is required. A server that refuses that query is asked for
+    the checks alone, as before reviews were asked for, and the answer says so (`reviews: false`): the rows keep
+    their CI and a note says review state isn't shown. When the host refuses both, the rows show neither and a note
+    says why, and the list stays. `mergeable` is worked out by GitHub after it is first asked (`UNKNOWN` until then):
+    the state is asked again after a few seconds, twice at most, rather than two minutes later. Never checked
+    against a real host: run the live check in the README, which prints what the host gives.
+  - GitLab's list doesn't give the pipeline (only a merge request read alone does) nor approvals (a call per merge
+    request), so its rows show neither; it does say `has_conflicts`, and only a plain `true` is read as a conflict.
   - *Agents* (the PRs that have a Sprocket review) isn't built: Sprocket has no call that lists them.
   - The *Viewed* mark per file exists only in GraphQL (`markFileAsViewed`, `unmarkFileAsViewed`).
   - Responses are cached in memory with their ETag, so polling a PR costs little against the rate limit.
@@ -122,9 +131,24 @@ The screens follow the canvas:
 
 1. **The list** on the left: tabs *To review*, *Mine*, *All*, *Done*; per PR its reference, title, CI status, author
    and labels (a colour dot on a plain chip, so any colour reads in both themes). *Filter* unfolds a panel (text, CI,
-   repository, label, author, hide drafts) whose choices come from what the list holds; an order menu sits next to it.
+   status, repository, label, author, hide drafts) whose choices come from what the list holds; an order menu sits next to it.
    Filtering and ordering happen here, on what was read: when the host has more than was read, or when filters hide
-   rows, a note under the tools says so, with *Clear*. The canvas's per-PR agent state (*Reviewing*, *Needs you*) and
+   rows, a note under the tools says so, with *Clear*. The rows are grouped by repository (`groupList` in
+   `src/lib/listing.ts`), after filtering and ordering: a group holds what the filters left, in the list's order, and
+   groups come in the order of their first row, so the order chosen decides which repository is on top. Each PR
+   stands in one place (`standingOf`): conflicts, changes requested, pending, approved, mergeable, draft, or unknown;
+   merged or closed in *Done*. Mergeable is worked out here, never GitHub's `mergeable` shown under that name:
+   approved, said to merge cleanly, and no check failing or running. Unknown is its own value (GitLab, a server that
+   gave the checks only, a PR past the limit asked about, an answer not there yet) and is never shown as pending. A
+   row says its standing with an icon, and its CI with a second one; each icon is named for a screen reader and on
+   hover, and each standing has its own shape, since three of them are red. A group's header is its overview: its
+   count ("3 of 18" when filters hide some), how many stand where and what their CI says, as the same icons with
+   counts, then a bar of the standings in which what nothing is known of is the grey rest. A repository nothing is
+   known of has no bar, and while a connector's state is being read the bar is a placeholder. The header's label
+   reads the whole overview as one sentence. A header folds its rows; what is folded is remembered with the tab, the
+   filters and the order (`src/lib/listPrefs.ts`). The panel's *Status* filter keeps the PRs that stand in any of
+   the places chosen; it names each icon, which makes it the list's legend. Not built: the branch a pull request goes
+   into. The canvas's per-PR agent state (*Reviewing*, *Needs you*) and
    its *Agents* tab aren't built.
 2. **The PR pane** (reworked on the canvas's second version):
    - the header: title, branch, *Review with Sprocket*, *Open in the browser*, *Refresh*, then two tabs;

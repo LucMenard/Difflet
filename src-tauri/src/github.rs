@@ -10,7 +10,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
-use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
+use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrState, PrStates, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
 use crate::db::Side;
 use crate::review::{LineComment, Verdict};
 
@@ -70,8 +70,9 @@ fn summaries(connector: &str, api_base: &str, search: &Value) -> Vec<PrSummary> 
                 comments: item["comments"].as_u64().unwrap_or(0),
                 created_at: item["created_at"].as_str().unwrap_or_default().to_string(),
                 labels: labels_of(&item["labels"]),
-                // Asked apart (`checks`): the search doesn't say
+                // Asked apart (`states`): the search doesn't say
                 checks: None,
+                conflicts: false,
             })
         })
         .collect()
@@ -109,6 +110,7 @@ fn pulls(connector: &str, repo: &str, page: &Value) -> Vec<PrSummary> {
                 created_at: p["created_at"].as_str().unwrap_or_default().to_string(),
                 labels: labels_of(&p["labels"]),
                 checks: None,
+                conflicts: false,
             })
         })
         .collect()
@@ -199,9 +201,15 @@ pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> 
     }
 }
 
-/// The query for the checks of pull requests, several repositories and pull requests in one call, each under an alias
+/// What is asked of each listed pull request: its checks, and with them what its reviews say and whether it merges
+/// cleanly. The same fields as the pane's own query, plus `mergeable`.
+const STATE_FIELDS: &str = "mergeable reviewDecision latestReviews(first: 30) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+/// The checks alone: what a server that refuses the fields above is asked instead
+const CHECKS_FIELDS: &str = "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+
+/// The query for the state of pull requests, several repositories and pull requests in one call, each under an alias
 /// (`r0`, `p412`), and which pull request each alias stands for. Names were checked: letters, digits, `-_.` only.
-fn checks_query(prs: &[(String, u64)]) -> (String, Vec<(String, String, String)>) {
+fn states_query(prs: &[(String, u64)], fields: &str) -> (String, Vec<(String, String, String)>) {
     let mut repos: Vec<&str> = Vec::new();
     for (repo, _) in prs {
         if !repos.contains(&repo.as_str()) {
@@ -215,7 +223,7 @@ fn checks_query(prs: &[(String, u64)]) -> (String, Vec<(String, String, String)>
         let (owner, name) = repo.split_once('/').unwrap_or_default();
         query.push_str(&format!(" r{i}: repository(owner: \"{owner}\", name: \"{name}\") {{"));
         for (_, number) in prs.iter().filter(|(r, _)| r == repo) {
-            query.push_str(&format!(" p{number}: pullRequest(number: {number}) {{ commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }} }}"));
+            query.push_str(&format!(" p{number}: pullRequest(number: {number}) {{ {fields} }}"));
             index.push((format!("r{i}"), format!("p{number}"), format!("{repo}#{number}")));
         }
         query.push_str(" }");
@@ -224,23 +232,63 @@ fn checks_query(prs: &[(String, u64)]) -> (String, Vec<(String, String, String)>
     (query, index)
 }
 
-fn checks_from(data: &Value, index: &[(String, String, String)]) -> HashMap<String, String> {
+/// What the reviews of a pull request add up to, from GitHub's own decision and the latest review of each reviewer
+/// (the ones the pane lists): `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or `NONE` when nobody reviewed and
+/// nothing requires it. GitHub's decision can be null in a repository that requires no review, whatever was said: the
+/// reviews then decide. None when the answer doesn't have the fields: unknown isn't "no review yet".
+fn review_of(pr: &Value) -> Option<String> {
+    if pr.get("reviewDecision").is_none() && pr.get("latestReviews").is_none() {
+        return None;
+    }
+    let said = |state: &str| pr["latestReviews"]["nodes"].as_array().into_iter().flatten().any(|review| review["state"] == state);
+    let review = match pr["reviewDecision"].as_str() {
+        Some("APPROVED") => "APPROVED",
+        Some("CHANGES_REQUESTED") => "CHANGES_REQUESTED",
+        _ if said("CHANGES_REQUESTED") => "CHANGES_REQUESTED",
+        // A review is required and still missing, whoever approved already
+        Some(_) => "REVIEW_REQUIRED",
+        None if said("APPROVED") => "APPROVED",
+        None => "NONE",
+    };
+    Some(review.to_string())
+}
+
+/// The states read back from the answer. `reviews`: the query asked for reviews and conflicts too. A pull request
+/// GitHub didn't find (a null under its alias) isn't in the answer.
+fn states_from(data: &Value, index: &[(String, String, String)], reviews: bool) -> HashMap<String, PrState> {
     index
         .iter()
         .filter_map(|(r, p, key)| {
-            let state = data[r][p]["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str()?;
-            Some((key.clone(), state.to_string()))
+            let pr = &data[r][p];
+            if !pr.is_object() {
+                return None;
+            }
+            let state = PrState {
+                checks: pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str().map(str::to_string),
+                review: if reviews { review_of(pr) } else { None },
+                mergeable: if reviews { pr["mergeable"].as_str().map(str::to_string) } else { None },
+            };
+            Some((key.clone(), state))
         })
         .collect()
 }
 
-/// The checks of pull requests, by `repo#number`; one without checks isn't in the answer.
-pub async fn checks(api: &Api<'_>, prs: &[(String, u64)]) -> Result<HashMap<String, String>> {
-    let mut all = HashMap::new();
+/// The state of pull requests, by `repo#number`: checks, reviews and conflicts. A server that refuses the reviews and
+/// the conflicts is asked for the checks alone, as before they were asked for, and `reviews` says so.
+pub async fn states(api: &Api<'_>, prs: &[(String, u64)]) -> Result<PrStates> {
+    let mut all = PrStates { prs: HashMap::new(), reviews: true };
     let mut asked = false;
     for batch in prs.chunks(CHECKS_PER_CALL) {
-        match checks_of_batch(api, batch).await {
-            Ok(found) => all.extend(found),
+        let mut found = states_of_batch(api, batch, all.reviews).await;
+        if found.is_err() && all.reviews {
+            // Refused with the reviews and the conflicts: the checks alone, for this batch and the ones after it
+            if let Ok(checks) = states_of_batch(api, batch, false).await {
+                all.reviews = false;
+                found = Ok(checks);
+            }
+        }
+        match found {
+            Ok(found) => all.prs.extend(found),
             // The first call failing is the host refusing them all; a later one leaves what the others gave
             Err(e) if !asked => return Err(e),
             Err(_) => {}
@@ -250,8 +298,8 @@ pub async fn checks(api: &Api<'_>, prs: &[(String, u64)]) -> Result<HashMap<Stri
     Ok(all)
 }
 
-async fn checks_of_batch(api: &Api<'_>, batch: &[(String, u64)]) -> Result<HashMap<String, String>> {
-    let (query, index) = checks_query(batch);
+async fn states_of_batch(api: &Api<'_>, batch: &[(String, u64)], reviews: bool) -> Result<HashMap<String, PrState>> {
+    let (query, index) = states_query(batch, if reviews { STATE_FIELDS } else { CHECKS_FIELDS });
     let (data, errors) = graphql(api, &query, json!({})).await?;
     if data.is_null() {
         let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
@@ -263,7 +311,7 @@ async fn checks_of_batch(api: &Api<'_>, batch: &[(String, u64)]) -> Result<HashM
             format!("GitHub: {}", errors.join("; "))
         }));
     }
-    Ok(checks_from(&data, &index))
+    Ok(states_from(&data, &index, reviews))
 }
 
 const PR_QUERY: &str = r#"
@@ -528,8 +576,9 @@ mod tests {
     #[test]
     fn asks_for_checks_under_aliases_and_reads_them_back() {
         let prs = vec![("acme/shop".to_string(), 412), ("acme/infra".into(), 9), ("acme/shop".into(), 7)];
-        let (query, index) = checks_query(&prs);
-        assert!(query.contains(r#"r0: repository(owner: "acme", name: "shop") { p412: pullRequest(number: 412)"#), "{query}");
+        let (query, index) = states_query(&prs, CHECKS_FIELDS);
+        assert!(query.contains(r#"r0: repository(owner: "acme", name: "shop") { p412: pullRequest(number: 412) { commits(last: 1)"#), "{query}");
+        assert!(!query.contains("mergeable") && !query.contains("review"));
         assert!(query.contains("p7: pullRequest(number: 7)") && query.contains(r#"r1: repository(owner: "acme", name: "infra")"#));
         assert_eq!(index.len(), 3);
         let rollup = |state: &str| json!({ "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": state } } } ] } });
@@ -537,9 +586,51 @@ mod tests {
             "r0": { "p412": rollup("FAILURE"), "p7": { "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } } },
             "r1": { "p9": rollup("SUCCESS") }
         });
-        let checks = checks_from(&data, &index);
-        assert_eq!(checks.len(), 2);
-        assert_eq!((checks["acme/shop#412"].as_str(), checks["acme/infra#9"].as_str()), ("FAILURE", "SUCCESS"));
+        let checks = states_from(&data, &index, false);
+        // One without checks is in the answer too, saying so
+        assert_eq!(checks.len(), 3);
+        assert_eq!((checks["acme/shop#412"].checks.as_deref(), checks["acme/infra#9"].checks.as_deref(), checks["acme/shop#7"].checks.as_deref()), (Some("FAILURE"), Some("SUCCESS"), None));
+        // Asked for the checks alone, nothing is said of reviews or conflicts: unknown, not "no review yet"
+        assert!(checks.values().all(|s| s.review.is_none() && s.mergeable.is_none()));
+    }
+
+    #[test]
+    fn reads_reviews_and_conflicts_with_the_checks() {
+        let prs = vec![("acme/shop".to_string(), 1), ("acme/shop".into(), 2), ("acme/shop".into(), 3)];
+        let (query, index) = states_query(&prs, STATE_FIELDS);
+        assert!(query.contains("p1: pullRequest(number: 1) { mergeable reviewDecision latestReviews(first: 30) { nodes { state } } commits(last: 1)"), "{query}");
+        let data = json!({ "r0": {
+            "p1": { "mergeable": "CONFLICTING", "reviewDecision": "APPROVED", "latestReviews": { "nodes": [ { "state": "APPROVED" } ] },
+                    "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "state": "SUCCESS" } } } ] } },
+            "p2": { "mergeable": "UNKNOWN", "reviewDecision": null, "latestReviews": { "nodes": [] }, "commits": { "nodes": [ { "commit": { "statusCheckRollup": null } } ] } },
+            // One GitHub didn't find (deleted, or not this token's to read)
+            "p3": null
+        } });
+        let states = states_from(&data, &index, true);
+        assert_eq!(states.len(), 2);
+        assert_eq!(states["acme/shop#1"], PrState { checks: Some("SUCCESS".into()), review: Some("APPROVED".into()), mergeable: Some("CONFLICTING".into()) });
+        assert_eq!(states["acme/shop#2"], PrState { checks: None, review: Some("NONE".into()), mergeable: Some("UNKNOWN".into()) });
+    }
+
+    #[test]
+    fn adds_reviews_up_as_the_host_decides_or_as_the_reviewers_said() {
+        let pr = |decision: Value, reviews: &[&str]| json!({ "reviewDecision": decision, "latestReviews": { "nodes": reviews.iter().map(|s| json!({ "state": s })).collect::<Vec<_>>() } });
+        let review = |decision: Value, reviews: &[&str]| review_of(&pr(decision, reviews));
+        // GitHub's decision, where reviews are required
+        assert_eq!(review(json!("APPROVED"), &["APPROVED"]).as_deref(), Some("APPROVED"));
+        assert_eq!(review(json!("CHANGES_REQUESTED"), &["APPROVED", "CHANGES_REQUESTED"]).as_deref(), Some("CHANGES_REQUESTED"));
+        // One approval where more are required isn't approved yet
+        assert_eq!(review(json!("REVIEW_REQUIRED"), &["APPROVED"]).as_deref(), Some("REVIEW_REQUIRED"));
+        assert_eq!(review(json!("REVIEW_REQUIRED"), &[]).as_deref(), Some("REVIEW_REQUIRED"));
+        // No decision (no review required): the reviewers' latest reviews decide, a change request first
+        assert_eq!(review(Value::Null, &["APPROVED"]).as_deref(), Some("APPROVED"));
+        assert_eq!(review(Value::Null, &["APPROVED", "CHANGES_REQUESTED"]).as_deref(), Some("CHANGES_REQUESTED"));
+        // Comments and dismissed reviews say nothing either way
+        assert_eq!(review(Value::Null, &["COMMENTED", "DISMISSED"]).as_deref(), Some("NONE"));
+        assert_eq!(review(Value::Null, &[]).as_deref(), Some("NONE"));
+        // Nothing asked or nothing found: unknown
+        assert_eq!(review_of(&json!({ "commits": { "nodes": [] } })), None);
+        assert_eq!(review_of(&Value::Null), None);
     }
 
     #[test]

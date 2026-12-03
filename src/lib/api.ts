@@ -75,6 +75,25 @@ export interface PrSummary {
   labels: Label[]
   /** The checks, when the list itself says (GitLab's pipeline); GitHub's are asked apart */
   checks: string | null
+  /** The list itself says it can't merge for conflicts (GitLab's); GitHub's conflicts are asked apart */
+  conflicts: boolean
+}
+
+/** What a host says of a listed pull request beyond the list */
+export interface PrState {
+  /** `SUCCESS`, `FAILURE`, `PENDING`, `ERROR`, `EXPECTED`; null without checks */
+  checks: string | null
+  /** `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, `NONE` (no review yet, none required); null when not said */
+  review: string | null
+  /** `MERGEABLE`, `CONFLICTING`, `UNKNOWN` (the host is working it out); null when not said */
+  mergeable: string | null
+}
+
+export interface PrStates {
+  /** By `repo#number` */
+  prs: Record<string, PrState>
+  /** Whether the host gave reviews and conflicts too, or the checks only */
+  reviews: boolean
 }
 
 export interface Reviewer {
@@ -345,7 +364,7 @@ export const api = {
   /** `repos`, for `all`: the repositories to list, per connector */
   prList: (tab: ListTab, repos?: Record<string, string[]>) => call<ListPart[]>('pr_list', { tab, repos: repos ?? null }),
   /** The checks (CI) of pull requests of one connector, by `repo#number`; none for one without checks */
-  prChecks: (connector: string, prs: { repo: string; number: number }[]) => call<Record<string, string>>('pr_checks', { connector, prs }),
+  prChecks: (connector: string, prs: { repo: string; number: number }[]) => call<PrStates>('pr_checks', { connector, prs }),
   prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
   prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
 
