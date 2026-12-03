@@ -85,6 +85,8 @@ fn summaries(connector: &str, list: &[Value]) -> Vec<PrSummary> {
                 labels: labels_of(mr),
                 // Only when the list says: GitLab gives the pipeline on a merge request read alone
                 checks: checks_of(mr["head_pipeline"]["status"].as_str().or(mr["pipeline"]["status"].as_str())),
+                // Only a plain yes: anything else (absent, not worked out yet) says nothing
+                conflicts: mr["has_conflicts"].as_bool() == Some(true),
             })
         })
         .collect()
@@ -432,7 +434,7 @@ mod tests {
     fn reads_merge_requests_into_the_list() {
         let list = json!([
             { "iid": 12, "title": "Bump chart", "author": { "username": "ana" }, "updated_at": "u", "created_at": "c", "draft": true, "state": "opened",
-              "labels": [ { "name": "infra", "color": "#428BCA" }, "plain" ], "head_pipeline": { "status": "failed" },
+              "labels": [ { "name": "infra", "color": "#428BCA" }, "plain" ], "head_pipeline": { "status": "failed" }, "has_conflicts": true,
               "web_url": "https://gitlab.acme.net/team/infra/charts/-/merge_requests/12", "user_notes_count": 4,
               "references": { "full": "team/infra/charts!12" } },
             { "iid": 3, "title": "Odd", "state": "merged", "web_url": "x", "references": { "full": "../x!3" } }
@@ -443,6 +445,11 @@ mod tests {
         assert_eq!((items[0].created_at.as_str(), items[0].checks.as_deref()), ("c", Some("FAILURE")));
         assert_eq!((items[0].repo.as_str(), items[0].number, items[0].state.as_str()), ("team/infra/charts", 12, "open"));
         assert!(items[0].draft);
+        assert!(items[0].conflicts);
+        // Said only by a plain yes
+        let quiet = json!([ { "iid": 1, "title": "t", "web_url": "w", "references": { "full": "team/x!1" }, "has_conflicts": false },
+                            { "iid": 2, "title": "t", "web_url": "w", "references": { "full": "team/x!2" } } ]);
+        assert!(summaries("c2", quiet.as_array().unwrap()).iter().all(|mr| !mr.conflicts));
         assert!(tab_query("review", "luc").unwrap().contains("reviewer_username=luc"));
         assert!(tab_query("review", "a&b").is_err());
         assert_eq!(project("team/infra/charts"), "team%2Finfra%2Fcharts");

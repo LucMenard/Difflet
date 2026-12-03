@@ -1,5 +1,5 @@
 // Filtering and ordering the list of pull requests. No imports with `@/`: the tests run with Node alone.
-import type { PrSummary } from './api.ts'
+import type { PrState, PrSummary } from './api.ts'
 
 /** What the checks (CI) of a pull request say, in four words */
 export type Ci = 'passing' | 'failing' | 'running' | 'none'
@@ -27,10 +27,12 @@ export interface Filters {
   /** Any of them */
   authors: string[]
   ci: CiFilter
+  /** Where they stand (`standingOf`): any of them */
+  standings: Standing[]
   hideDrafts: boolean
 }
 
-export const NO_FILTERS: Filters = { text: '', repos: [], labels: [], authors: [], ci: 'any', hideDrafts: false }
+export const NO_FILTERS: Filters = { text: '', repos: [], labels: [], authors: [], ci: 'any', standings: [], hideDrafts: false }
 
 /** `connector/owner/name#412`: a pull request among all connectors */
 export function prKeyOf(pr: Pick<PrSummary, 'connector' | 'repo' | 'number'>): string {
@@ -57,16 +59,17 @@ export function ciOf(state: string | null | undefined): Ci {
   }
 }
 
-/** The checks of each pull request, by `prKeyOf`: what was asked apart, else what the list itself said */
-export type Checks = Record<string, string | undefined>
+/** What was asked of the host apart from the list (checks, reviews, conflicts), by `prKeyOf` */
+export type Checks = Record<string, PrState | undefined>
 
+/** The checks of a pull request: what was asked apart, else what the list itself said */
 export function checksOf(pr: PrSummary, checks: Checks): string | null {
-  return checks[prKeyOf(pr)] ?? pr.checks ?? null
+  return checks[prKeyOf(pr)]?.checks ?? pr.checks ?? null
 }
 
 /** How many filters are set */
 export function activeCount(f: Filters): number {
-  return (f.text.trim() ? 1 : 0) + f.repos.length + f.labels.length + f.authors.length + (f.ci !== 'any' ? 1 : 0) + (f.hideDrafts ? 1 : 0)
+  return (f.text.trim() ? 1 : 0) + f.repos.length + f.labels.length + f.authors.length + (f.ci !== 'any' ? 1 : 0) + f.standings.length + (f.hideDrafts ? 1 : 0)
 }
 
 export function filterList(items: PrSummary[], checks: Checks, f: Filters): PrSummary[] {
@@ -77,6 +80,7 @@ export function filterList(items: PrSummary[], checks: Checks, f: Filters): PrSu
     if (f.authors.length && !f.authors.includes(pr.author ?? '')) return false
     if (f.labels.length && !f.labels.every((name) => pr.labels.some((l) => l.name === name))) return false
     if (f.ci !== 'any' && ciOf(checksOf(pr, checks)) !== f.ci) return false
+    if (f.standings.length && !f.standings.includes(standingOf(pr, checks))) return false
     if (words.length) {
       // Both ways of writing a number: `#412` on GitHub, `!12` on GitLab
       const text = `${pr.repo}#${pr.number} !${pr.number} ${pr.title} ${pr.author ?? ''} ${pr.labels.map((l) => l.name).join(' ')}`.toLowerCase()
@@ -125,6 +129,84 @@ export function facets(items: PrSummary[]): Facets {
   const frequent = <T extends { count: number }>(m: Map<string, T>, name: (t: T) => string) =>
     [...m.values()].sort((a, b) => b.count - a.count || name(a).localeCompare(name(b)))
   return { repos: frequent(repos, (r) => r.repo), labels: frequent(labels, (l) => l.name), authors: frequent(authors, (a) => a.name) }
+}
+
+/**
+ * Where a pull request stands, in one word. An open one: a draft, in conflict with its base, with changes requested,
+ * waiting for a review, approved, or ready to merge (approved, no conflict, and no checks failing or running).
+ * `unknown`: open, and the host didn't say how its reviews stand; never shown as waiting. The others: how they ended.
+ */
+export type Standing = 'conflicts' | 'changes' | 'pending' | 'approved' | 'mergeable' | 'draft' | 'unknown' | 'merged' | 'closed'
+
+/** In the order an overview lists them: what holds a pull request back first, what nothing is known of last */
+export const STANDINGS: Standing[] = ['conflicts', 'changes', 'pending', 'approved', 'mergeable', 'draft', 'unknown', 'merged', 'closed']
+
+export function standingOf(pr: PrSummary, checks: Checks): Standing {
+  if (pr.state !== 'open') return pr.state
+  if (pr.draft) return 'draft'
+  const asked = checks[prKeyOf(pr)]
+  if (pr.conflicts || asked?.mergeable === 'CONFLICTING') return 'conflicts'
+  switch (asked?.review) {
+    case 'CHANGES_REQUESTED':
+      return 'changes'
+    case 'APPROVED': {
+      // Ready only when the host said it merges cleanly: while it works that out, approved is all that is known
+      const ci = ciOf(checksOf(pr, checks))
+      return asked.mergeable === 'MERGEABLE' && (ci === 'passing' || ci === 'none') ? 'mergeable' : 'approved'
+    }
+    case 'REVIEW_REQUIRED':
+    case 'NONE':
+      return 'pending'
+    default:
+      return 'unknown'
+  }
+}
+
+/** How many pull requests stand where, in the overview's order; where none stands isn't listed */
+export function standingCounts(items: PrSummary[], checks: Checks): { id: Standing; count: number }[] {
+  const counts = new Map<Standing, number>()
+  for (const pr of items) counts.set(standingOf(pr, checks), (counts.get(standingOf(pr, checks)) ?? 0) + 1)
+  return STANDINGS.filter((id) => counts.has(id)).map((id) => ({ id, count: counts.get(id) ?? 0 }))
+}
+
+/** A repository's pull requests in the list, and what they add up to */
+export interface RepoGroup {
+  /** `repoKeyOf`: the same name on two connectors makes two groups */
+  key: string
+  connector: string
+  repo: string
+  /** In the order they were given */
+  items: PrSummary[]
+  /** How many the list holds for this repository before the filters */
+  total: number
+  /** How many stand where: each pull request is counted once */
+  counts: Record<Standing, number>
+  /** The checks of the open ones */
+  ci: Record<Ci, number>
+}
+
+/**
+ * The list, one group per repository. Groups come in the order their first pull request does, so the order chosen
+ * still decides which repository is on top; `all` is the list before the filters, for each group's total.
+ */
+export function groupList(shown: PrSummary[], checks: Checks, all: PrSummary[] = shown): RepoGroup[] {
+  const totals = new Map<string, number>()
+  for (const pr of all) totals.set(repoKeyOf(pr), (totals.get(repoKeyOf(pr)) ?? 0) + 1)
+  const groups = new Map<string, RepoGroup>()
+  for (const pr of shown) {
+    const key = repoKeyOf(pr)
+    let group = groups.get(key)
+    if (!group) {
+      const counts = Object.fromEntries(STANDINGS.map((s) => [s, 0])) as Record<Standing, number>
+      group = { key, connector: pr.connector, repo: pr.repo, items: [], total: 0, counts, ci: { failing: 0, running: 0, passing: 0, none: 0 } }
+      groups.set(key, group)
+    }
+    group.items.push(pr)
+    group.counts[standingOf(pr, checks)] += 1
+    if (pr.state === 'open') group.ci[ciOf(checksOf(pr, checks))] += 1
+  }
+  for (const group of groups.values()) group.total = Math.max(totals.get(group.key) ?? 0, group.items.length)
+  return [...groups.values()]
 }
 
 interface RepoOf {

@@ -4,7 +4,7 @@
 
 The first release of Difflet, a desktop client for reviewing pull requests with Sprocket's agents:
 
-- Pull requests from GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, with labels, CI, filters and order.
+- Pull requests from GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, grouped by repository. Icons say where each one stands (conflicts, changes requested, pending, approved, mergeable, draft) and its CI, and each repository has an overview of its pull requests. With labels, filters and order.
 - The pull request with its description, checks, reviewers, threads and its diff, file by file or all at once.
 - **Review with Sprocket**: agents review the pull request and report findings on the lines they are about.
 - **Explain** a finding, a thread, a line, a file or the whole pull request.

@@ -1,6 +1,6 @@
 // Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
 // the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
-import type { Connector, Draft, Finding, Fix, FixChange, NewDraft, PrDetail, PrFile, PrSummary, Question, Run } from './api'
+import type { Connector, Draft, Finding, Fix, FixChange, NewDraft, PrDetail, PrFile, PrState, PrSummary, Question, Run } from './api'
 
 const connectors: Connector[] = [
   { id: 'c1', kind: 'github', name: 'GitHub', web: 'https://github.com', login: 'luc' },
@@ -9,7 +9,7 @@ const connectors: Connector[] = [
 
 const SHA = '3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345'
 
-type Bare = Omit<PrSummary, 'createdAt' | 'labels' | 'checks'>
+type Bare = Omit<PrSummary, 'createdAt' | 'labels' | 'checks' | 'conflicts'>
 const LABELS: Record<number, PrSummary['labels']> = {
   412: [
     { name: 'helm', color: '#0e8a16' },
@@ -65,6 +65,7 @@ const full = (pr: Bare, days: number): PrSummary => ({
   labels: LABELS[pr.number] ?? [],
   // GitHub's checks are asked apart; GitLab's list doesn't give its pipeline
   checks: null,
+  conflicts: false,
 })
 const list: PrSummary[] = bareList.map((pr, i) => full(pr, i + 1))
 /** What "All" adds: pull requests of the same repositories that aren't yours to review */
@@ -72,6 +73,7 @@ const others: PrSummary[] = [
   ['Add a readiness probe to the shop chart', 'bo', 409, 3, false],
   ['Drop the legacy ingress', 'chen', 405, 9, false],
   ['WIP: split values per region', 'ana', 401, 30, true],
+  ['Rename the value keys of the chart', 'chen', 395, 40, false],
   ['Rotate the registry pull secret', 'dependabot', 398, 50, false],
 ].map(([title, author, number, hours, draft], i) =>
   full(
@@ -90,7 +92,17 @@ const others: PrSummary[] = [
     i + 2,
   ),
 )
-const CHECK_STATES: Record<string, string> = { 'acme/shop#412': 'FAILURE', 'acme/shop#409': 'SUCCESS', 'acme/shop#405': 'PENDING', 'acme/shop#398': 'SUCCESS', 'acme/infra#88': 'SUCCESS' }
+let lateAsked = false
+/** What GitHub says of each when asked: one of each standing in acme/shop */
+const STATES: Record<string, PrState> = {
+  'acme/shop#412': { checks: 'FAILURE', review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE' },
+  'acme/shop#409': { checks: 'SUCCESS', review: 'APPROVED', mergeable: 'MERGEABLE' },
+  'acme/shop#405': { checks: 'PENDING', review: 'APPROVED', mergeable: 'MERGEABLE' },
+  'acme/shop#401': { checks: null, review: 'NONE', mergeable: 'MERGEABLE' },
+  'acme/shop#395': { checks: null, review: 'CHANGES_REQUESTED', mergeable: 'MERGEABLE' },
+  'acme/shop#398': { checks: 'SUCCESS', review: 'NONE', mergeable: 'CONFLICTING' },
+  'acme/infra#88': { checks: 'SUCCESS', review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE' },
+}
 
 const detail: PrDetail = {
   connector: 'c1',
@@ -397,8 +409,25 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
         return { connector: c.id, items: mine, total: mine.length, cut: false, warnings: [], error: null }
       })
     }
-    case 'pr_checks':
-      return Object.fromEntries((args.prs as { repo: string; number: number }[]).map((p) => [`${p.repo}#${p.number}`, CHECK_STATES[`${p.repo}#${p.number}`]]).filter(([, state]) => state))
+    case 'pr_checks': {
+      // `?states=off`: a server that gives the checks only. `?mergeable=late`: one still working out, the first time
+      // it is asked, whether a pull request merges cleanly
+      const plain = param('states') === 'off'
+      const late = param('mergeable') === 'late'
+      const prs = (args.prs as { repo: string; number: number }[])
+        .map((p) => `${p.repo}#${p.number}`)
+        .filter((key) => STATES[key])
+        .map((key) => {
+          const state = STATES[key]
+          if (plain) return [key, { checks: state.checks, review: null, mergeable: null }]
+          if (late && key === 'acme/shop#409' && !lateAsked) {
+            lateAsked = true
+            return [key, { ...state, mergeable: 'UNKNOWN' }]
+          }
+          return [key, state]
+        })
+      return { prs: Object.fromEntries(prs), reviews: !plain }
+    }
     case 'pr_detail': {
       // A copy: a reply added to it later must read as a change
       // `?fork=1`: as if it came from a fork

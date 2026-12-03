@@ -1,8 +1,8 @@
 // The data the screens read, through TanStack Query: what to poll and how often.
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
-import { api, type Connector, type ListTab, type PrId, type PrSummary, type Run, type Workflow } from './api'
-import { followedRepos, toCheck } from './listing'
+import { api, type Connector, type ListTab, type PrId, type PrStates, type PrSummary, type Run, type Workflow } from './api'
+import { followedRepos, toCheck, type Checks } from './listing'
 
 export function useConnectors() {
   return useQuery({ queryKey: ['connectors'], queryFn: api.connectors, staleTime: Infinity })
@@ -74,10 +74,15 @@ export function useFollowedRepos(enabled: boolean) {
   return { repos, partial, ready: !review.isPending && !mine.isPending && !linked.isPending }
 }
 
+/** How soon the state is asked again while the host works out whether pull requests merge cleanly, and how often */
+const SOON = 8_000
+const SOON_TIMES = 2
+
 /**
- * The checks (CI) of the open pull requests listed, asked per connector apart from the list: a host that doesn't
- * answer leaves the rows without their CI, with `error` saying why. `more`: there were too many to ask about them
- * all, and only the most recently updated were.
+ * The state of the open pull requests listed (checks, reviews, conflicts), asked per connector apart from the list: a
+ * host that doesn't answer leaves the rows without it, with `error` saying why. `more`: there were too many to ask
+ * about them all, and only the most recently updated were. `waiting`: the connectors whose first answer isn't there
+ * yet. `noReviews`: a host gave the checks only.
  */
 export function useChecks(items: PrSummary[], connectors: Connector[]) {
   // GitLab's lists would say the pipeline themselves; only GitHub's are asked for
@@ -88,20 +93,25 @@ export function useChecks(items: PrSummary[], connectors: Connector[]) {
       queryKey: ['checks', connector, prs.map((p) => `${p.repo}#${p.number}`).sort().join(' ')],
       queryFn: () => api.prChecks(connector, prs.map((p) => ({ repo: p.repo, number: p.number }))),
       staleTime: 60_000,
-      refetchInterval: 2 * 60_000,
+      // GitHub works out whether a pull request merges cleanly after it is first asked: asked again soon, a couple
+      // of times, rather than two minutes later
+      refetchInterval: (query: { state: { data?: PrStates; dataUpdateCount: number } }) =>
+        query.state.dataUpdateCount <= SOON_TIMES && Object.values(query.state.data?.prs ?? {}).some((s) => s.mergeable === 'UNKNOWN') ? SOON : 2 * 60_000,
       retry: false,
       // While a changed set is asked about, what was known of the same connector stays on the rows
-      placeholderData: (previous: Record<string, string> | undefined) => previous,
+      placeholderData: (previous: PrStates | undefined) => previous,
     })),
   })
-  const checks: Record<string, string | undefined> = {}
+  const checks: Checks = {}
   results.forEach((result, i) => {
-    for (const [key, state] of Object.entries(result.data ?? {})) checks[`${groups[i].connector}/${key}`] = state
+    for (const [key, state] of Object.entries(result.data?.prs ?? {})) checks[`${groups[i].connector}/${key}`] = state
   })
   return {
     checks,
     error: results.find((r) => r.error)?.error ?? null,
     pending: results.some((r) => r.isPending),
+    waiting: groups.filter((_, i) => results[i].isPending).map((g) => g.connector),
+    noReviews: results.some((r) => r.data && !r.data.reviews),
     more: groups.some((g) => g.more),
   }
 }

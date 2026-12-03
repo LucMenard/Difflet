@@ -458,6 +458,30 @@ pub struct PrSummary {
     pub labels: Vec<Label>,
     /// The head commit's checks, when the list itself says (GitLab's pipeline); GitHub's come from `pr_checks`
     pub checks: Option<String>,
+    /// The list itself says it can't merge for conflicts (GitLab's); GitHub's conflicts come from `pr_checks`
+    pub conflicts: bool,
+}
+
+/// What a host says of a listed pull request beyond the list: its checks, its reviews, whether it merges cleanly
+#[derive(Serialize, Debug, PartialEq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrState {
+    /// `SUCCESS`, `FAILURE`, `PENDING`, `ERROR`, `EXPECTED`; none without checks
+    pub checks: Option<String>,
+    /// What its reviews add up to: `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or `NONE` (no review yet, and
+    /// none required). None when the host didn't say.
+    pub review: Option<String>,
+    /// `MERGEABLE`, `CONFLICTING`, or `UNKNOWN` while GitHub works it out. None when the host didn't say.
+    pub mergeable: Option<String>,
+}
+
+/// The states of pull requests, by `repo#number`
+#[derive(Serialize, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PrStates {
+    pub prs: HashMap<String, PrState>,
+    /// Whether the host gave reviews and conflicts too: a GitHub Enterprise server that refuses them gives checks only
+    pub reviews: bool,
 }
 
 /// A label (a tag) on a pull request
@@ -818,9 +842,9 @@ pub struct PrKey {
     number: u64,
 }
 
-/// The checks (CI) of pull requests of one connector, by `repo#number`: `SUCCESS`, `FAILURE`, `PENDING`, `ERROR`,
-/// `EXPECTED`. Asked apart from the list, so a host that doesn't answer it leaves the list as it is. A pull request
-/// without checks isn't in the answer.
+/// The state of pull requests of one connector, by `repo#number`: their checks (CI), what their reviews add up to
+/// and whether they merge cleanly. Asked apart from the list, so a host that doesn't answer it leaves the list as it
+/// is. A pull request the host didn't find isn't in the answer.
 #[tauri::command]
 pub async fn pr_checks(
     http: tauri::State<'_, reqwest::Client>,
@@ -828,18 +852,20 @@ pub async fn pr_checks(
     db: tauri::State<'_, Db>,
     connector: String,
     prs: Vec<PrKey>,
-) -> Result<HashMap<String, String>> {
+) -> Result<PrStates> {
     let connector = db.connector(&connector)?.ok_or_else(|| AppError::new("notFound", "This connector was removed"))?;
     let prs: Vec<(String, u64)> = prs.into_iter().filter(|p| check_pr(connector.kind, &p.repo, p.number).is_ok()).map(|p| (p.repo, p.number)).take(MAX_CHECKS).collect();
     if prs.is_empty() {
-        return Ok(HashMap::new());
+        // Nothing asked, so nothing refused
+        return Ok(PrStates { prs: HashMap::new(), reviews: true });
     }
     let token = token_of(&connector.id)?;
     let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
     match connector.kind {
-        Kind::Github => crate::github::checks(&api, &prs).await,
-        // GitLab's lists say the pipeline themselves when they do (see `PrSummary::checks`)
-        Kind::Gitlab => Ok(HashMap::new()),
+        Kind::Github => crate::github::states(&api, &prs).await,
+        // GitLab's lists say the pipeline and the conflicts themselves when they do (see `PrSummary`); approvals
+        // would take a call per merge request
+        Kind::Gitlab => Ok(PrStates::default()),
     }
 }
 
@@ -1005,15 +1031,21 @@ mod tests {
                     println!("all, in {} repositories: {} read of {}", repos.len(), found.items.len(), found.total);
                     if kind == Kind::Github {
                         let keys: Vec<(String, u64)> = found.items.iter().map(|p| (p.repo.clone(), p.number)).collect();
-                        match crate::github::checks(&api, &keys).await {
-                            Ok(checks) => {
-                                let mut counts: HashMap<&str, usize> = HashMap::new();
-                                for state in checks.values() {
-                                    *counts.entry(state.as_str()).or_default() += 1;
-                                }
-                                println!("checks for {} of them: {counts:?}", checks.len());
+                        match crate::github::states(&api, &keys).await {
+                            Ok(states) => {
+                                let count = |of: fn(&PrState) -> Option<&str>| {
+                                    let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+                                    for state in states.prs.values() {
+                                        *counts.entry(of(state).unwrap_or("(none)")).or_default() += 1;
+                                    }
+                                    counts
+                                };
+                                println!("states for {} of them, reviews and conflicts given: {}", states.prs.len(), states.reviews);
+                                println!("  checks: {:?}", count(|s| s.checks.as_deref()));
+                                println!("  review: {:?}", count(|s| s.review.as_deref()));
+                                println!("  mergeable: {:?}", count(|s| s.mergeable.as_deref()));
                             }
-                            Err(e) => println!("checks: {}", e.message),
+                            Err(e) => println!("states: {}", e.message),
                         }
                     } else {
                         println!("checks from the list: {}", found.items.iter().filter(|p| p.checks.is_some()).count());
@@ -1085,6 +1117,7 @@ mod tests {
             created_at: String::new(),
             labels: Vec::new(),
             checks: None,
+            conflicts: false,
         };
         let kept = once(vec![pr("acme/shop", 1), pr("acme/shop", 2), pr("Acme/Shop", 1), pr("acme/infra", 1)]);
         assert_eq!(kept.iter().map(|p| (p.repo.as_str(), p.number)).collect::<Vec<_>>(), vec![("acme/shop", 1), ("acme/shop", 2), ("acme/infra", 1)]);
