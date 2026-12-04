@@ -10,7 +10,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
-use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrState, PrStates, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
+use crate::forge::{Api, Kind, Label, Listed, Note, NoteKind, REPOS_AT_ONCE, PrDetail, PrFile, PrState, PrStates, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, label_color};
 use crate::db::Side;
 use crate::review::{LineComment, Verdict};
 
@@ -327,10 +327,51 @@ query($owner: String!, $name: String!, $number: Int!) {
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviewThreads(first: 100) {
         nodes {
+          id isResolved isOutdated path line originalLine startLine diffSide viewerCanResolve viewerCanUnresolve
+          comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
+        }
+      }
+      timelineItems(last: 100, itemTypes: [ISSUE_COMMENT, PULL_REQUEST_REVIEW, PULL_REQUEST_COMMIT, MERGED_EVENT, CLOSED_EVENT,
+          REOPENED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_REQUESTED_EVENT]) {
+        pageInfo { hasPreviousPage }
+        nodes {
+          __typename
+          ... on IssueComment { id author { login __typename } body createdAt url }
+          ... on PullRequestReview { id author { login __typename } body state createdAt submittedAt url }
+          ... on PullRequestCommit { id url commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } }
+          ... on MergedEvent { id actor { login __typename } createdAt }
+          ... on ClosedEvent { id actor { login __typename } createdAt }
+          ... on ReopenedEvent { id actor { login __typename } createdAt }
+          ... on ReadyForReviewEvent { id actor { login __typename } createdAt }
+          ... on ConvertToDraftEvent { id actor { login __typename } createdAt }
+          ... on HeadRefForcePushedEvent { id actor { login __typename } createdAt }
+          ... on ReviewRequestedEvent { id actor { login __typename } createdAt requestedReviewer { ... on User { login } ... on Team { name } } }
+        }
+      }
+    }
+  }
+}"#;
+
+/// The query as it was before the Conversation, with the pull request's comments for it: for a GitHub Enterprise server
+/// that doesn't know the timeline's newer types or who may resolve a thread
+const PR_QUERY_MIDDLE: &str = r#"
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title body url state isDraft createdAt updatedAt
+      additions deletions changedFiles
+      author { login }
+      headRefName headRefOid baseRefName isCrossRepository reviewDecision
+      reviewRequests(first: 30) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
+      latestReviews(first: 30) { nodes { author { login } state } }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      reviewThreads(first: 100) {
+        nodes {
           id isResolved isOutdated path line originalLine startLine diffSide
           comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
+      comments(last: 100) { nodes { id author { login } body createdAt url } }
     }
   }
 }"#;
@@ -350,6 +391,7 @@ query($owner: String!, $name: String!, $number: Int!) {
           comments(first: 50) { nodes { id author { login } body createdAt url diffHunk } }
         }
       }
+      comments(last: 100) { nodes { id author { login } body createdAt url } }
     }
   }
 }"#;
@@ -358,7 +400,7 @@ fn text(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_string()
 }
 
-fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>) -> Result<PrDetail> {
+fn detail_from(connector: &str, repo: &str, data: &Value, mut warnings: Vec<String>) -> Result<PrDetail> {
     let pr = &data["repository"]["pullRequest"];
     if pr.is_null() {
         let why = if warnings.is_empty() { "GitHub didn't find this pull request".to_string() } else { format!("GitHub: {}", warnings.join("; ")) };
@@ -390,6 +432,8 @@ fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>)
             original_line: t["originalLine"].as_u64(),
             start_line: t["startLine"].as_u64(),
             resolved: t["isResolved"].as_bool().unwrap_or(false),
+            // Not said by an older server: the host decides when you try
+            can_resolve: if t["isResolved"].as_bool().unwrap_or(false) { &t["viewerCanUnresolve"] } else { &t["viewerCanResolve"] }.as_bool().unwrap_or(true),
             outdated: t["isOutdated"].as_bool().unwrap_or(false),
             diff_hunk: t["comments"]["nodes"][0]["diffHunk"].as_str().map(str::to_string),
             comments: t["comments"]["nodes"]
@@ -430,8 +474,122 @@ fn detail_from(connector: &str, repo: &str, data: &Value, warnings: Vec<String>)
         reviewers,
         checks: pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str().map(str::to_string),
         threads,
-        warnings,
+        conversation: conversation_of(pr),
+        warnings: {
+            if pr["timelineItems"]["pageInfo"]["hasPreviousPage"].as_bool() == Some(true) {
+                warnings.push("The conversation shows its last 100 entries: the browser has the rest".into());
+            }
+            warnings
+        },
     })
+}
+
+/// Who did it, and whether it is an app or a bot
+fn who(actor: &Value) -> (Option<String>, bool) {
+    (actor["login"].as_str().map(str::to_string), actor["__typename"] == "Bot" || actor["login"].as_str().is_some_and(|l| l.ends_with("[bot]")))
+}
+
+/// The pull request's conversation: its comments, the reviews sent, and what was done, oldest first. Commits pushed one
+/// after another by the same person are one entry. Without the timeline (an older server), its comments alone.
+fn conversation_of(pr: &Value) -> Vec<Note> {
+    let Some(items) = pr["timelineItems"]["nodes"].as_array() else {
+        return pr["comments"]["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| Note {
+                id: text(&c["id"]),
+                kind: NoteKind::Comment,
+                author: c["author"]["login"].as_str().map(str::to_string),
+                bot: false,
+                body: text(&c["body"]),
+                state: None,
+                created_at: text(&c["createdAt"]),
+                url: c["url"].as_str().map(str::to_string),
+            })
+            .collect();
+    };
+    let mut notes: Vec<Note> = Vec::new();
+    // Consecutive commits by one person, counted into the last entry
+    let mut commits = 0;
+    // A commit is dated when it was made, which a rebase can put long before it was pushed: never before what the
+    // timeline shows ahead of it, so that sorting by time keeps the host's order
+    let at_least = |notes: &Vec<Note>, date: String| match notes.last() {
+        Some(prev) if prev.created_at > date => prev.created_at.clone(),
+        _ => date,
+    };
+    for item in items {
+        let event = |body: String| {
+            let (author, bot) = who(&item["actor"]);
+            Note { id: text(&item["id"]), kind: NoteKind::Event, author, bot, body, state: None, created_at: text(&item["createdAt"]), url: None }
+        };
+        let note = match item["__typename"].as_str().unwrap_or_default() {
+            "IssueComment" => {
+                let (author, bot) = who(&item["author"]);
+                Note { id: text(&item["id"]), kind: NoteKind::Comment, author, bot, body: text(&item["body"]), state: None, created_at: text(&item["createdAt"]), url: item["url"].as_str().map(str::to_string) }
+            }
+            "PullRequestReview" => {
+                let state = text(&item["state"]);
+                // Your review not sent yet; and a review of comments on lines only, which the threads show
+                if state == "PENDING" || (state == "COMMENTED" && text(&item["body"]).trim().is_empty()) {
+                    continue;
+                }
+                let (author, bot) = who(&item["author"]);
+                Note {
+                    id: text(&item["id"]),
+                    kind: NoteKind::Review,
+                    author,
+                    bot,
+                    body: text(&item["body"]),
+                    state: Some(state),
+                    created_at: item["submittedAt"].as_str().map(str::to_string).unwrap_or_else(|| text(&item["createdAt"])),
+                    url: item["url"].as_str().map(str::to_string),
+                }
+            }
+            "PullRequestCommit" => {
+                let commit = &item["commit"];
+                let author = commit["author"]["user"]["login"].as_str().or(commit["author"]["name"].as_str()).map(str::to_string);
+                if let Some(last) = notes.last_mut()
+                    && commits > 0
+                    && last.author == author
+                {
+                    commits += 1;
+                    last.body = format!("added {commits} commits");
+                    last.created_at = text(&commit["committedDate"]).max(last.created_at.clone());
+                    continue;
+                }
+                commits = 1;
+                notes.push(Note {
+                    id: text(&item["id"]),
+                    kind: NoteKind::Event,
+                    author,
+                    bot: false,
+                    body: format!("added a commit: {}", text(&commit["messageHeadline"])),
+                    state: None,
+                    created_at: at_least(&notes, text(&commit["committedDate"])),
+                    url: item["url"].as_str().map(str::to_string),
+                });
+                continue;
+            }
+            "MergedEvent" => event("merged this".into()),
+            "ClosedEvent" => event("closed this".into()),
+            "ReopenedEvent" => event("reopened this".into()),
+            "ReadyForReviewEvent" => event("marked this ready for review".into()),
+            "ConvertToDraftEvent" => event("marked this as a draft".into()),
+            "HeadRefForcePushedEvent" => event("force-pushed the branch".into()),
+            "ReviewRequestedEvent" => {
+                let asked = &item["requestedReviewer"];
+                match asked["login"].as_str().or(asked["name"].as_str()) {
+                    Some(name) => event(format!("asked {name} for a review")),
+                    None => event("asked for a review".into()),
+                }
+            }
+            _ => continue,
+        };
+        commits = 0;
+        notes.push(note);
+    }
+    notes
 }
 
 /// A GraphQL query: its `data`, and the errors GitHub gave next to it (a field the token may not read comes back as
@@ -447,15 +605,23 @@ async fn graphql(api: &Api<'_>, query: &str, variables: Value) -> Result<(Value,
 pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> {
     let (owner, name) = repo.split_once('/').unwrap_or_default();
     let vars = json!({ "owner": owner, "name": name, "number": number });
+    let unknown = |data: &Value, errors: &[String]| {
+        data.is_null()
+            && !api.connector.is_github_com()
+            && errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField") || e.contains("has an invalid value") || e.contains("No such type"))
+    };
     let (data, errors) = graphql(api, PR_QUERY, vars.clone()).await?;
-    let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
-    if data.is_null() && unknown_field && !api.connector.is_github_com() {
-        // An older server refuses the whole query over a field it doesn't know: ask again without the newer ones
-        let (data, mut more) = graphql(api, PR_QUERY_PLAIN, vars).await?;
-        more.push("This GitHub Enterprise server doesn't give reviewers or checks to Difflet".into());
-        return detail_from(&api.connector.id, repo, &data, more);
+    if !unknown(&data, &errors) {
+        return detail_from(&api.connector.id, repo, &data, errors);
     }
-    detail_from(&api.connector.id, repo, &data, errors)
+    // An older server refuses the whole query over a field it doesn't know: ask again without the newer ones, step by step
+    let (data, errors) = graphql(api, PR_QUERY_MIDDLE, vars.clone()).await?;
+    if !unknown(&data, &errors) {
+        return detail_from(&api.connector.id, repo, &data, errors);
+    }
+    let (data, mut more) = graphql(api, PR_QUERY_PLAIN, vars).await?;
+    more.push("This GitHub Enterprise server doesn't give reviewers or checks to Difflet".into());
+    detail_from(&api.connector.id, repo, &data, more)
 }
 
 /// A comment of a review as GitHub takes it: on a line of the pull request's version (RIGHT) or of the base's (LEFT, a
@@ -493,6 +659,23 @@ pub async fn reply(api: &Api<'_>, thread: &str, body: &str) -> Result<()> {
     let (data, errors) = graphql(api, query, json!({ "thread": thread, "body": body })).await?;
     if data["addPullRequestReviewThreadReply"]["comment"]["id"].is_null() {
         return Err(error(if errors.is_empty() { "GitHub didn't take the reply".to_string() } else { format!("GitHub: {}", errors.join("; ")) }));
+    }
+    Ok(())
+}
+
+/// A comment on the pull request as a whole (an issue comment, to GitHub): it doesn't wait for a review
+pub async fn comment(api: &Api<'_>, repo: &str, number: u64, body: &str) -> Result<()> {
+    let url = format!("{}/repos/{repo}/issues/{number}/comments", api.connector.api());
+    api.send(Method::POST, &url, Some(&json!({ "body": body }))).await.map(drop)
+}
+
+/// Resolves a review thread, or opens it again
+pub async fn resolve(api: &Api<'_>, thread: &str, resolved: bool) -> Result<()> {
+    let field = if resolved { "resolveReviewThread" } else { "unresolveReviewThread" };
+    let query = format!("mutation($thread: ID!) {{ {field}(input: {{ threadId: $thread }}) {{ thread {{ isResolved }} }} }}");
+    let (data, errors) = graphql(api, &query, json!({ "thread": thread })).await?;
+    if data[field]["thread"]["isResolved"].as_bool() != Some(resolved) {
+        return Err(error(if errors.is_empty() { "GitHub didn't change the thread".to_string() } else { format!("GitHub: {}", errors.join("; ")) }));
     }
     Ok(())
 }
@@ -660,6 +843,8 @@ mod tests {
         ]);
         assert_eq!((pr.threads[0].line, pr.threads[0].side, pr.threads[0].original_line), (Some(12), Side::Old, Some(11)));
         assert_eq!(pr.threads[0].diff_hunk.as_deref(), Some("@@ -10,3 +10,3 @@"));
+        // Not said: the host decides
+        assert!(pr.threads[0].can_resolve);
     }
 
     #[test]
@@ -672,6 +857,44 @@ mod tests {
         let missing = json!({ "repository": { "pullRequest": null } });
         let e = detail_from("c1", "acme/shop", &missing, vec!["Could not resolve to a PullRequest".into()]).unwrap_err();
         assert!(e.message.contains("Could not resolve"));
+    }
+
+    #[test]
+    fn reads_the_conversation_from_the_timeline() {
+        let commit = |id: &str, login: &str, headline: &str, date: &str| json!({ "__typename": "PullRequestCommit", "id": id, "url": "u",
+            "commit": { "messageHeadline": headline, "committedDate": date, "author": { "name": "Ana", "user": { "login": login } } } });
+        let pr = json!({ "timelineItems": { "nodes": [
+            commit("K1", "ana", "Pin it", "t1"),
+            commit("K2", "ana", "Fix tests", "t2"),
+            { "__typename": "IssueComment", "id": "I1", "author": { "login": "ci-helper[bot]", "__typename": "Bot" }, "body": "Deployed", "createdAt": "t3", "url": "https://x" },
+            { "__typename": "PullRequestReview", "id": "R0", "author": { "login": "luc" }, "body": "", "state": "COMMENTED", "createdAt": "t4", "submittedAt": "t4" },
+            { "__typename": "PullRequestReview", "id": "R1", "author": { "login": "bo" }, "body": "", "state": "APPROVED", "createdAt": "t5", "submittedAt": "t6" },
+            { "__typename": "PullRequestReview", "id": "R2", "author": { "login": "luc" }, "body": "", "state": "PENDING", "createdAt": "t7" },
+            commit("K3", "ana", "Last", "t8"),
+            { "__typename": "ReviewRequestedEvent", "id": "E1", "actor": { "login": "ana" }, "createdAt": "t9", "requestedReviewer": { "name": "platform" } },
+            { "__typename": "MergedEvent", "id": "E2", "actor": { "login": "bo" }, "createdAt": "t9" },
+            commit("K4", "bo", "Rebased", "t0")
+        ] } });
+        let notes = conversation_of(&pr);
+        let seen: Vec<(&str, &str)> = notes.iter().map(|n| (n.id.as_str(), n.body.as_str())).collect();
+        assert_eq!(seen, vec![
+            ("K1", "added 2 commits"),
+            ("I1", "Deployed"),
+            ("R1", ""),
+            ("K3", "added a commit: Last"),
+            ("E1", "asked platform for a review"),
+            ("E2", "merged this"),
+            ("K4", "added a commit: Rebased"),
+        ]);
+        // Made before, pushed after: it stays after
+        assert_eq!(notes[6].created_at, "t9");
+        assert_eq!(notes[0].created_at, "t2");
+        assert!(notes[1].bot && notes[1].kind == NoteKind::Comment);
+        assert_eq!((notes[2].kind, notes[2].state.as_deref(), notes[2].created_at.as_str()), (NoteKind::Review, Some("APPROVED"), "t6"));
+
+        // An older server: the comments alone
+        let plain = json!({ "comments": { "nodes": [ { "id": "I9", "author": { "login": "bo" }, "body": "Hi", "createdAt": "t", "url": "https://x" } ] } });
+        assert_eq!(conversation_of(&plain)[0].body, "Hi");
     }
 
     #[test]

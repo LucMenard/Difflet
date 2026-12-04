@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, ExternalLink, MessageCircleQuestion, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, MessageCircleQuestion, PanelLeft, RefreshCw, X } from 'lucide-react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
@@ -16,7 +16,7 @@ import { FilesTab } from './FilesTab'
 import { FixSection } from './Fix'
 import { FixContext } from './fixOffer'
 import { ReviewButton } from './ReviewButton'
-import { Threads } from './Threads'
+import { Conversation } from './Conversation'
 import { YourReview } from './YourReview'
 import { useFixOfferFor, usePr } from './usePr'
 
@@ -69,8 +69,8 @@ function Description({ pr }: { pr: PrDetail }) {
   const open = useLayout((s) => s.description)
   const toggle = useLayout((s) => s.toggleDescription)
   return (
-    <section aria-labelledby="description" className="overflow-hidden rounded-lg border">
-      <h2 id="description" className={cn('bg-muted/40', open && 'border-b')}>
+    <section aria-labelledby="description" className="overflow-hidden rounded-[14px] bg-muted">
+      <h2 id="description" className={cn(open && 'border-b')}>
         <button type="button" aria-expanded={open} aria-controls="description-text" onClick={toggle} className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-accent/60">
           {open ? <ChevronDown className="size-4 text-muted-foreground" aria-hidden /> : <ChevronRight className="size-4 text-muted-foreground" aria-hidden />}
           <span className="text-sm font-semibold">Description</span>
@@ -85,6 +85,25 @@ function Description({ pr }: { pr: PrDetail }) {
       )}
     </section>
   )
+}
+
+/** Where the pull request stands, as the pill beside its reference: how it ended, else what its reviews say */
+function standingPill(pr: PrDetail): { label: string; tone: string } {
+  if (pr.state === 'MERGED') return { label: 'Merged', tone: 'oklch(55.8% 0.288 302.321)' }
+  if (pr.state === 'CLOSED') return { label: 'Closed', tone: 'var(--t-n)' }
+  if (pr.draft) return { label: 'Draft', tone: 'var(--t-n)' }
+  if (pr.checks === 'FAILURE' || pr.checks === 'ERROR') return { label: 'Blocked: CI failing', tone: 'var(--t-f)' }
+  switch (pr.reviewDecision) {
+    case 'APPROVED':
+      return { label: 'Approved', tone: 'var(--t-d)' }
+    case 'CHANGES_REQUESTED':
+      return { label: 'Changes requested', tone: 'var(--t-w)' }
+    case 'REVIEW_REQUIRED':
+      return { label: 'Review required', tone: 'var(--t-n)' }
+    default:
+      // No decision said (GitLab, or none required): never shown as waiting
+      return { label: 'Open', tone: 'var(--t-n)' }
+  }
 }
 
 /** The pull request picked. Its cards (a finding, a thread, in either tab) read from here whether Fix is offered. */
@@ -104,6 +123,9 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   const explain = useApp((s) => s.explain)
   const tab = useApp((s) => s.tab)
   const setTab = useApp((s) => s.setTab)
+  const unpick = useApp((s) => s.unpick)
+  const side = useLayout((s) => s.side)
+  const toggleSide = useLayout((s) => s.toggleSide)
 
   if (detail.isPending) return <Spinner className="m-auto mt-24 size-10" />
   if (detail.error)
@@ -131,42 +153,58 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   ]
 
   // The Overview reads as a column; Files takes the width, for long lines and several panels
-  const column = cn('mx-auto w-full px-6', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')
+  const column = cn('mx-auto w-full px-[22px]', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')
+  const pill = standingPill(pr)
 
   return (
     // The header and Your review stay in place: only the tab between them scrolls
     <div className="flex h-full flex-col">
-      <header className={cn(column, 'flex shrink-0 flex-col gap-3 pt-5')}>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span className="font-mono">
-            {pr.repo}
-            {pr.url.includes('/merge_requests/') ? '!' : '#'}
-            {pr.number}
-          </span>
-          <span aria-hidden>·</span>
-          <span className="truncate font-mono">{pr.headRef}</span>
-          {pr.draft && <span className="rounded bg-muted px-1.5 py-0.5">Draft</span>}
-          {pr.state !== 'OPEN' && <span className="rounded bg-muted px-1.5 py-0.5">{pr.state === 'MERGED' ? 'Merged' : 'Closed'}</span>}
-          <div className="ml-auto flex items-center gap-1">
+      <header className={cn(column, 'flex shrink-0 flex-col gap-[18px] pt-[22px]')}>
+        <div className="flex flex-wrap items-start gap-2">
+          <Button variant="ghost" size="icon-lg" aria-pressed={side} aria-label="Show or hide the list of reviews" title="Show or hide the list (Ctrl B)" onClick={toggleSide}>
+            <PanelLeft className="size-[18px]" strokeWidth={1.8} />
+          </Button>
+          <div className="flex min-w-[16rem] flex-1 basis-[16rem] flex-col gap-1.5 pl-1">
+            <span className="flex min-w-0 flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+              <span className="font-mono">
+                {pr.repo}
+                {pr.url.includes('/merge_requests/') ? '!' : '#'}
+                {pr.number}
+              </span>
+              <span
+                className="inline-flex h-6 items-center rounded-full px-2.5 text-xs font-semibold whitespace-nowrap"
+                style={{ color: pill.tone, background: `color-mix(in srgb, ${pill.tone} 14%, transparent)` }}
+              >
+                {pill.label}
+              </span>
+              <span className="min-w-0 truncate font-mono text-xs" title={`${pr.headRef} into ${pr.baseRef}`}>
+                {pr.headRef}
+              </span>
+            </span>
+            <h1 className="text-xl leading-[1.3] font-semibold">{pr.title}</h1>
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {state.connected && (
               <>
                 <ReviewButton state={state} />
-                <Button variant="ghost" size="icon" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
+                <Button variant="ghost" size="icon-lg" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
                   <MessageCircleQuestion className="size-4" />
                 </Button>
               </>
             )}
-            <Button variant="ghost" size="icon" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(pr.url)}>
+            <Button variant="ghost" size="icon-lg" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(pr.url)}>
               <ExternalLink className="size-4" />
             </Button>
-            <Button variant="ghost" size="icon" title="Refresh" aria-label="Refresh" onClick={refresh}>
+            <Button variant="ghost" size="icon-lg" title="Refresh" aria-label="Refresh" onClick={refresh}>
               <RefreshCw className="size-4" />
+            </Button>
+            <Button variant="ghost" size="icon-lg" title="Close and show the board" aria-label="Close and show the board" onClick={unpick}>
+              <X className="size-4" />
             </Button>
           </div>
         </div>
-        <h1 className="text-xl font-semibold">{pr.title}</h1>
-        <div className="flex flex-wrap items-center gap-3 border-b">
-          <div role="tablist" aria-label="Review sections" className="flex gap-1">
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="tablist" aria-label="Review sections" className="flex gap-0.5 rounded-[14px] bg-muted p-1">
             {tabs.map((t) => (
               <button
                 key={t.id}
@@ -177,41 +215,39 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
                 aria-controls={`panel-${t.id}`}
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  '-mb-px flex items-center gap-2 border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground',
-                  tab === t.id && 'border-foreground text-foreground',
+                  'flex h-9 items-center gap-2 rounded-[10px] px-4 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground',
+                  tab === t.id && 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]',
                 )}
               >
                 {t.label}
-                {t.badge && <span className="rounded-full bg-muted px-1.5 py-0.5 text-[0.7rem] font-medium text-muted-foreground">{t.badge}</span>}
+                {t.badge && <span className="rounded-full bg-muted px-1.5 py-px text-[0.7rem] font-medium text-muted-foreground">{t.badge}</span>}
               </button>
             ))}
           </div>
-          {tab === 'files' && pr.state === 'OPEN' && (
-            <span className="ml-auto pb-1 text-xs text-muted-foreground">Click a line to comment · Shift+click to select a range</span>
-          )}
+          {tab === 'files' && pr.state === 'OPEN' && <span className="ml-auto text-xs text-muted-foreground">Click a line to comment · Shift+click to select a range</span>}
         </div>
       </header>
       {/* A tab starts at its top (the key), and is a size container: the file list is as tall as what shows of it */}
       <div key={tab} className="min-h-0 flex-1 overflow-y-auto [container-type:size]">
         {tab === 'overview' ? (
-          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'flex flex-col gap-5 py-5')}>
+          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'enter flex flex-col gap-3.5 py-[18px]')}>
             <Fields pr={pr} files={state.files.data} />
             {pr.warnings.length > 0 && (
-              <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
+              <p className="rounded-[12px] bg-muted px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
             )}
             <Description pr={pr} />
             {/* Without Sprocket, what it offers isn't there at all */}
             {state.connected && <FixSection state={state} pr={pr} />}
             {state.connected && <AgentReview state={state} pr={pr} />}
-            <Threads id={id} pr={pr} />
+            <Conversation id={id} pr={pr} runs={state.connected ? (state.runs.data ?? []) : []} />
           </div>
         ) : (
-          <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" className={cn(column, 'py-5')}>
+          <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" className={cn(column, 'enter py-[18px]')}>
             <FilesTab state={state} pr={pr} />
           </div>
         )}
       </div>
-      <footer className="shrink-0 border-t">
+      <footer className="shrink-0 pb-1.5">
         <div className={column}>
           <YourReview state={state} pr={pr} />
         </div>

@@ -3,9 +3,9 @@ import type { Job, Run } from './api'
 
 export const JOB_COLORS: Record<string, string> = {
   done: 'var(--ok)',
-  running: 'var(--brand)',
-  preparing: 'var(--brand)',
-  queued: 'var(--muted-foreground)',
+  running: 'var(--run)',
+  preparing: 'var(--run)',
+  queued: 'var(--seg)',
   waiting: 'var(--sev-medium)',
   failed: 'var(--sev-high)',
   interrupted: 'var(--sev-high)',

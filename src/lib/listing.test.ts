@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { PrState, PrSummary } from './api.ts'
-import { activeCount, ciOf, facets, filterList, followedRepos, groupList, MAX_CHECKED, NO_FILTERS, prKeyOf, sortList, standingCounts, standingOf, STANDINGS, toCheck, type Checks, type Standing } from './listing.ts'
+import { activeCount, ciOf, facets, filterList, followedRepos, groupList, laneList, laneOf, MAX_CHECKED, NO_FILTERS, prKeyOf, sortList, standingCounts, standingOf, STANDINGS, toCheck, type Checks, type Standing } from './listing.ts'
 
 const pr = (over: Partial<PrSummary>): PrSummary => ({
   connector: 'c1',
@@ -202,4 +202,30 @@ test('asks for the checks of the open pull requests, the most recent first, up t
   assert.equal(group.more, true)
   // The newest are the ones kept
   assert.equal(group.prs[0].number, MAX_CHECKED + 5)
+})
+
+test('puts a pull request in one column of the board, what holds it back first', () => {
+  const key = prKeyOf(pr({}))
+  const lane = (state: Partial<PrState> | null, over: Partial<PrSummary> = {}) => laneOf(pr(over), state ? { [key]: said(state) } : {})
+  assert.equal(lane(null), 'review')
+  assert.equal(lane({ review: 'REVIEW_REQUIRED' }), 'review')
+  assert.equal(lane({ review: 'APPROVED' }, { draft: true }), 'review')
+  assert.equal(lane({ review: 'CHANGES_REQUESTED' }), 'changes')
+  assert.equal(lane({ review: 'APPROVED', mergeable: 'MERGEABLE', checks: 'SUCCESS' }), 'approved')
+  assert.equal(lane({ review: 'APPROVED' }), 'approved')
+  // Conflicts and a failing CI come before the reviews
+  assert.equal(lane({ review: 'APPROVED', mergeable: 'CONFLICTING' }), 'blocked')
+  assert.equal(lane({ review: 'CHANGES_REQUESTED', checks: 'FAILURE' }), 'blocked')
+  assert.equal(lane(null, { checks: 'ERROR' }), 'blocked')
+  assert.equal(lane(null, { state: 'merged' }), 'closed')
+  assert.equal(lane({ checks: 'FAILURE' }, { state: 'closed' }), 'closed')
+})
+
+test('the board keeps its four open columns, and Closed only when it holds some', () => {
+  const ids = (list: PrSummary[], c: Checks = {}) => laneList(list, c).map((l) => `${l.id}:${l.items.map((p) => p.number).join(',')}`)
+  assert.deepEqual(ids([pr({ number: 1 }), pr({ number: 2, checks: 'FAILURE' })]), ['review:1', 'changes:', 'approved:', 'blocked:2'])
+  assert.deepEqual(ids([pr({ number: 1 }), pr({ number: 3, state: 'merged' })]), ['review:1', 'changes:', 'approved:', 'blocked:', 'closed:3'])
+  // Done: closed ones only
+  assert.deepEqual(ids([pr({ number: 3, state: 'merged' }), pr({ number: 4, state: 'closed' })]), ['closed:3,4'])
+  assert.deepEqual(ids([]), ['review:', 'changes:', 'approved:', 'blocked:'])
 })

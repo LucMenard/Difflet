@@ -247,3 +247,39 @@ export function toCheck(items: PrSummary[], asked: (pr: PrSummary) => boolean): 
       return { connector, prs: recent.slice(0, MAX_CHECKED), more: recent.length > MAX_CHECKED }
     })
 }
+
+/**
+ * The board's columns (V3), when no pull request is open. The canvas sorts by what Sprocket's agents are doing (to
+ * review, agents reviewing, needs your decision, blocked), which nothing lists across pull requests yet; these come
+ * from what the host says instead: where a pull request stands, and its CI.
+ */
+export type Lane = 'review' | 'changes' | 'approved' | 'blocked' | 'closed'
+
+export const LANES: { id: Lane; label: string; help: string }[] = [
+  // Not "To review" as on the canvas: it holds drafts, and pull requests whose review state the host didn't give
+  { id: 'review', label: 'Open', help: 'Waiting for a review, drafts, and those whose review state is not known' },
+  { id: 'changes', label: 'Changes requested', help: 'A reviewer asked for changes' },
+  { id: 'approved', label: 'Approved', help: 'Approved, ready to merge or not yet' },
+  { id: 'blocked', label: 'Blocked', help: 'In conflict with their base, or CI failing' },
+  { id: 'closed', label: 'Closed', help: 'Merged or closed' },
+]
+
+/** A pull request's column: what holds it back first (conflicts, failing CI), then where its reviews stand */
+export function laneOf(pr: PrSummary, checks: Checks): Lane {
+  const standing = standingOf(pr, checks)
+  if (standing === 'merged' || standing === 'closed') return 'closed'
+  if (standing === 'conflicts' || ciOf(checksOf(pr, checks)) === 'failing') return 'blocked'
+  if (standing === 'changes') return 'changes'
+  if (standing === 'approved' || standing === 'mergeable') return 'approved'
+  return 'review'
+}
+
+/**
+ * The board: each column with its pull requests, in the order given. The four open columns are always there (an
+ * empty one says so); Closed only when it holds some. A list of closed ones only (Done) is one column.
+ */
+export function laneList(shown: PrSummary[], checks: Checks): { id: Lane; label: string; help: string; items: PrSummary[] }[] {
+  const lanes = LANES.map((l) => ({ ...l, items: shown.filter((pr) => laneOf(pr, checks) === l.id) }))
+  const open = shown.some((pr) => pr.state === 'open')
+  return lanes.filter((l) => (l.id === 'closed' ? l.items.length > 0 : open || shown.length === 0))
+}

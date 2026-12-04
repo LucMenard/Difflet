@@ -1,6 +1,6 @@
 //! Your review: the comments you draft on a pull request, kept here until you send them all at once with Comment,
-//! Request changes or Approve, and replies to review threads. These are the only writes Difflet makes to a host, and
-//! only when you click.
+//! Request changes or Approve; and what goes at once: replies to review threads, resolving them, and comments on the
+//! pull request as a whole. These are the only writes Difflet makes to a host, and only when you click.
 //!
 //! On GitHub (and Enterprise) a review is one call that holds every comment: all go, or none. GitLab has no such call:
 //! each draft becomes a discussion on its line, then the approval if you approve, then the review's text as a note. A
@@ -385,6 +385,57 @@ pub async fn thread_reply(
         Kind::Github => crate::github::reply(&api, &thread, &body).await,
         Kind::Gitlab => crate::gitlab::reply(&api, &repo, number, &thread, &body).await,
     }
+}
+
+/// Resolves a review thread, or opens it again (`resolved: false`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command takes its arguments one by one
+pub async fn thread_resolve(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    connector: String,
+    repo: String,
+    number: u64,
+    thread: String,
+    resolved: bool,
+) -> Result<()> {
+    let connector: Connector = connector_for(&db, &connector, &repo, number)?;
+    check_thread_id(connector.kind, &thread)?;
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    match connector.kind {
+        Kind::Github => crate::github::resolve(&api, &thread, resolved).await,
+        Kind::Gitlab => crate::gitlab::resolve(&api, &repo, number, &thread, resolved).await,
+    }
+}
+
+/// Posts a comment on the pull request as a whole, at once: it is not part of your review.
+#[tauri::command]
+pub async fn pr_comment(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    connector: String,
+    repo: String,
+    number: u64,
+    body: String,
+) -> Result<()> {
+    let connector: Connector = connector_for(&db, &connector, &repo, number)?;
+    let body = check_body(&body, "comment")?;
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    let posted = match connector.kind {
+        Kind::Github => crate::github::comment(&api, &repo, number, &body).await,
+        Kind::Gitlab => crate::gitlab::note(&api, &repo, number, &body).await,
+    };
+    posted.map_err(|mut e| {
+        if e.kind == "network" {
+            // It may have reached the host before the answer was lost: posting again could make two
+            e.message = format!("{} The comment may have been posted anyway: refresh before posting again.", e.message);
+        }
+        e
+    })
 }
 
 #[cfg(test)]

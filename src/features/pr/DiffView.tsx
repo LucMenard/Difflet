@@ -91,7 +91,7 @@ function FindingNote({ id, finding, drafted, draft }: { id: PrId; finding: Findi
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['dismissed', ...prKey(id)] }),
   })
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-[var(--brand)]/40 bg-[var(--brand)]/5 px-3 py-2">
+    <div className="flex flex-col gap-1.5 rounded-[12px] bg-t-w-bg px-3.5 py-3">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Mark className="size-3.5" />
         <span>
@@ -128,7 +128,7 @@ function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
   const save = useMutation({ mutationFn: (body: string) => api.draftUpdate(id, draft.id, body), onSuccess: () => setEditing(null), onSettled: refresh })
   const remove = useMutation({ mutationFn: () => api.draftRemove(id, draft.id), onSettled: refresh })
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border px-3 py-2">
+    <div className="flex flex-col gap-1.5 rounded-[12px] bg-card px-3 py-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">You</span>
         <span>on {linesText(draft)}</span>
@@ -160,7 +160,7 @@ function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
             onChange={(e) => setEditing(e.target.value)}
             rows={Math.min(10, Math.max(3, editing.split('\n').length))}
             aria-label={`Your comment on ${linesText(draft)}`}
-            className="resize-y rounded-md border bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
+            className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
           />
           <div className="flex justify-end gap-1.5">
             <Button type="button" size="xs" variant="ghost" onClick={() => setEditing(null)}>
@@ -192,7 +192,7 @@ function InlineAnswer({ id, path, line, questionId, draft }: { id: PrId; path: s
   const running = q?.state === 'running'
   const answer = last?.answer?.trim() ?? ''
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-dashed px-3 py-2">
+    <div className="flex flex-col gap-1.5 rounded-[12px] bg-card px-3 py-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Mark className="size-3.5" />
         <span className="font-medium text-foreground">{q?.agentType ?? 'Agent'}</span>
@@ -259,7 +259,7 @@ function Composer({
   const ready = canComment && !!text.trim() && !busy
   return (
     <form
-      className="flex flex-col gap-2 rounded-md border bg-background px-3 py-2.5"
+      className="flex flex-col gap-2 rounded-[10px] border border-transparent bg-background px-3 py-2.5"
       onSubmit={(e) => {
         e.preventDefault()
         if (ready) onAdd()
@@ -285,7 +285,7 @@ function Composer({
         }}
         rows={Math.min(12, Math.max(3, text.split('\n').length))}
         placeholder={canComment ? 'Leave a comment…' : 'Ask about this…'}
-        className="resize-y rounded-md border bg-background px-2.5 py-2 font-sans text-sm outline-none focus:border-ring"
+        className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 font-sans text-sm outline-none focus:border-ring"
       />
       <div className="flex flex-wrap items-center justify-end gap-1.5">
         {error ? <span className="mr-auto text-xs text-[var(--sev-high)]">{messageOf(error)}</span> : null}
@@ -428,7 +428,7 @@ export const DiffView = memo(function DiffView({
         {elsewhere.length === 1 ? 'A thread' : `${elsewhere.length} threads`} on a line this diff no longer shows
       </span>
       {elsewhere.map((t) => (
-        <div key={t.id} className="rounded-md border px-3 py-2">
+        <div key={t.id} className="rounded-[12px] bg-card px-3 py-2">
           <ThreadCard
             id={id}
             thread={t}
@@ -525,7 +525,7 @@ export const DiffView = memo(function DiffView({
                   />
                 ))}
                 {here?.threads.map((t) => (
-                  <div key={t.id} className="rounded-md border px-3 py-2">
+                  <div key={t.id} className="rounded-[12px] bg-card px-3 py-2">
                     <ThreadCard id={id} thread={t} canReply={open} />
                   </div>
                 ))}

@@ -3,14 +3,17 @@ import {
   ExternalLink,
   FileDiff,
   GitPullRequest,
+  LayoutGrid,
   LayoutList,
   MessageCircleQuestion,
+  Moon,
   PanelLeft,
   RefreshCw,
   Search,
   Send,
   Settings,
   Sparkles,
+  Sun,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -18,6 +21,7 @@ import { Spinner } from '@/components/Spinner'
 import { useStartReview, usePr } from '@/features/pr/usePr'
 import { messageOf, type ListPart, type PrId, type PrSummary } from '@/lib/api'
 import { useLayout } from '@/lib/layout'
+import { setTheme, useTheme } from '@/lib/theme'
 import { openLink } from '@/lib/links'
 import { prKey, reviewWorkflows, useConnectors, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -59,10 +63,29 @@ function usePullRequests(): PrSummary[] {
 function useGeneralCommands(): Command[] {
   const side = useLayout((s) => s.side)
   const toggleSide = useLayout((s) => s.toggleSide)
+  const diffMode = useLayout((s) => s.diffMode)
+  const setDiffMode = useLayout((s) => s.setDiffMode)
   const openSettings = useApp((s) => s.openSettings)
+  const picked = useApp((s) => s.picked)
+  const unpick = useApp((s) => s.unpick)
+  const theme = useTheme()
+  const dark = theme === 'dark' || (theme === 'system' && document.documentElement.classList.contains('dark'))
   return [
-    { id: 'side', title: side ? 'Hide the sidebar' : 'Show the sidebar', hint: 'Ctrl B', icon: PanelLeft, run: toggleSide },
-    { id: 'settings', title: 'Settings', sub: 'Connectors, Sprocket, repositories', icon: Settings, run: () => openSettings() },
+    ...(picked
+      ? [
+          { id: 'side', title: side ? 'Hide the list' : 'Show the list', hint: 'Ctrl B', icon: PanelLeft, run: toggleSide },
+          { id: 'board', title: 'Show the board', sub: 'Close the pull request: reviews by status and repository', icon: LayoutGrid, run: unpick },
+        ]
+      : []),
+    {
+      id: 'diff',
+      title: diffMode === 'all' ? 'Diff: one file at a time' : 'Diff: all files',
+      sub: 'In the Files tab',
+      icon: FileDiff,
+      run: () => setDiffMode(diffMode === 'all' ? 'one' : 'all'),
+    },
+    { id: 'theme', title: dark ? 'Switch to light theme' : 'Switch to dark theme', icon: dark ? Sun : Moon, run: () => setTheme(dark ? 'light' : 'dark') },
+    { id: 'settings', title: 'Settings', sub: 'Connectors, Sprocket, repositories', hint: 'Ctrl ,', icon: Settings, run: () => openSettings() },
   ]
 }
 
@@ -101,9 +124,9 @@ function PaletteUI({ groups, onClose }: { groups: Group[]; onClose: () => void }
   }, [at])
 
   return (
-    <div className="fixed inset-0 top-9 z-50 flex items-start justify-center bg-black/40 px-4 pt-20" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Command palette" className="flex max-h-[70vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border bg-popover shadow-2xl">
-        <div className="flex items-center gap-2.5 border-b px-3.5">
+    <div className="fade fixed inset-0 top-[var(--chrome)] z-50 flex items-start justify-center bg-scrim px-4 pt-10" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label="Command palette" className="pop flex max-h-[70vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[22px] bg-popover p-2.5 shadow-float">
+        <div className="flex h-12 shrink-0 items-center gap-3 rounded-[14px] bg-muted px-3">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <input
             autoFocus
@@ -159,7 +182,7 @@ function PaletteUI({ groups, onClose }: { groups: Group[]; onClose: () => void }
                     onClick={() => run(command)}
                     className={cn('flex min-h-11 w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left', index === at && 'bg-accent')}
                   >
-                    <span className="flex size-7 shrink-0 items-center justify-center rounded-md border text-muted-foreground" aria-hidden>
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-[9px] bg-muted text-muted-foreground" aria-hidden>
                       {running === command.id ? <Spinner /> : <Icon className="size-4" />}
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">

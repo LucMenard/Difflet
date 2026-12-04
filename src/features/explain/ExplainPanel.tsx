@@ -122,7 +122,7 @@ export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
   }
 
   return (
-    <aside aria-label="Explanation" style={{ width: exW }} className="flex max-w-full shrink-0 flex-col bg-background">
+    <aside aria-label="Explanation" style={{ width: exW }} className="enter flex max-w-full shrink-0 flex-col overflow-hidden rounded-[22px] bg-card">
       <div className="flex items-center gap-2 border-b px-4 py-2">
         <Mark className="size-4" />
         <span className="text-sm font-semibold">Explain</span>
@@ -177,7 +177,7 @@ export function ExplainPanel({ id: prId, item }: { id: PrId; item: Item }) {
           disabled={running || pending}
           placeholder={q && !fresh ? 'Ask a follow-up…' : DEFAULT_QUESTION}
           aria-label="Your question"
-          className="resize-none rounded-md border bg-background px-2.5 py-2 text-sm outline-none focus:border-ring disabled:opacity-60"
+          className="resize-none rounded-[10px] border border-transparent bg-background px-2.5 py-2 text-sm outline-none focus:border-ring disabled:opacity-60"
         />
         <div className="flex items-center gap-2">
           {q && !fresh && (

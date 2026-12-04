@@ -559,9 +559,40 @@ pub struct Thread {
     pub original_line: Option<u64>,
     pub start_line: Option<u64>,
     pub resolved: bool,
+    /// Whether you may resolve it (or unresolve it, when it is resolved)
+    pub can_resolve: bool,
     pub outdated: bool,
     pub diff_hunk: Option<String>,
     pub comments: Vec<ThreadComment>,
+}
+
+/// What a conversation entry is
+#[derive(Serialize, Debug, PartialEq, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    /// A comment on the pull request as a whole
+    Comment,
+    /// A review sent: its verdict, and its text when it has one
+    Review,
+    /// Something done: commits pushed, merged, closed, a review asked for
+    Event,
+}
+
+/// One entry of the pull request's conversation, outside the threads on lines.
+#[derive(Serialize, Debug, PartialEq, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub kind: NoteKind,
+    pub author: Option<String>,
+    /// Written by an app or a bot rather than a person
+    pub bot: bool,
+    /// What a comment or a review says; for an event, what was done ("merged this")
+    pub body: String,
+    /// A review's verdict: `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED` or `DISMISSED`
+    pub state: Option<String>,
+    pub created_at: String,
+    pub url: Option<String>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -593,6 +624,8 @@ pub struct PrDetail {
     /// the token can't read them
     pub checks: Option<String>,
     pub threads: Vec<Thread>,
+    /// Comments on the pull request as a whole, reviews and events, oldest first
+    pub conversation: Vec<Note>,
     /// What the host couldn't give (a part the token may not read)
     pub warnings: Vec<String>,
 }

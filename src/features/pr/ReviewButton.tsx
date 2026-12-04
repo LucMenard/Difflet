@@ -86,7 +86,7 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
           aria-label="Review workflow"
           value={workflow}
           onChange={(e) => setWorkflow(e.target.value)}
-          className="h-8 max-w-48 rounded-md border bg-background px-2 text-xs"
+          className="h-8 max-w-48 rounded-[10px] border border-transparent bg-background px-2 text-xs"
         >
           {list.map((w) => (
             <option key={w.id} value={w.id}>
@@ -116,7 +116,7 @@ export function ReviewButton({ state }: { state: ReturnType<typeof usePr> }) {
         {reviewing ? 'Reviewing…' : start.isPending ? 'Starting…' : 'Review with Sprocket'}
       </Button>
       {shownError && (
-        <div role="alert" className="absolute top-9 right-0 z-10 w-80 rounded-md border bg-popover p-3 text-xs shadow-md">
+        <div role="alert" className="absolute top-10 right-0 z-10 w-80 rounded-[14px] bg-popover p-3 text-xs shadow-float">
           <p>{shownError}</p>
           <div className="mt-2 flex justify-end gap-2">
             {shownError.includes('Settings') && (

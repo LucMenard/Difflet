@@ -1,9 +1,10 @@
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { Copy, Minus, PanelLeft, PanelLeftClose, Square, X } from 'lucide-react'
+import { Copy, Minus, Search, SlidersHorizontal, Square, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Mark } from '@/components/Spinner'
+import { Logo } from '@/components/Logo'
 import { inTauri } from '@/lib/api'
-import { useLayout } from '@/lib/layout'
+import { useConnectors, useSprocketReady } from '@/lib/queries'
+import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
 function ControlButton({ label, onClick, danger, children }: { label: string; onClick: () => void; danger?: boolean; children: ReactNode }) {
@@ -14,7 +15,7 @@ function ControlButton({ label, onClick, danger, children }: { label: string; on
       aria-label={label}
       onClick={onClick}
       className={cn(
-        'flex h-full w-11.5 items-center justify-center text-muted-foreground transition-colors hover:text-foreground',
+        'flex size-9 items-center justify-center rounded-[10px] text-muted-foreground transition-colors hover:text-foreground',
         danger ? 'hover:bg-close hover:text-close-fg' : 'hover:bg-accent',
       )}
     >
@@ -23,16 +24,25 @@ function ControlButton({ label, onClick, danger, children }: { label: string; on
   )
 }
 
+/** Two letters for whoever is signed in: the first connector's login */
+function initials(login: string | undefined): string {
+  const letters = (login ?? '').replace(/[^\p{L}\p{N}]/gu, '')
+  return letters.slice(0, 2).toUpperCase() || '?'
+}
+
 /**
- * The window has no native title bar (see `decorations` in tauri.conf.json): this is it. It drags the window and
- * maximises it on a double click; it shows or hides the sidebar, and its right end has the usual three buttons (in the
- * app: a browser has its own).
+ * The window has no native title bar (see `decorations` in tauri.conf.json): this floating bar is it, as on the V3
+ * canvas. It drags the window and maximises it on a double click; it holds the screens (one today: Reviews), the
+ * search that opens the command palette, Settings, who is signed in, and the window's three buttons.
  */
 export function TitleBar() {
   const [title, setTitle] = useState('Difflet')
   const [maximized, setMaximized] = useState(false)
-  const side = useLayout((s) => s.side)
-  const toggleSide = useLayout((s) => s.toggleSide)
+  const setPalette = useApp((s) => s.setPalette)
+  const openSettings = useApp((s) => s.openSettings)
+  const unpick = useApp((s) => s.unpick)
+  const connectors = useConnectors().data ?? []
+  const sprocket = useSprocketReady()
 
   useEffect(() => {
     if (!inTauri) return
@@ -46,30 +56,65 @@ export function TitleBar() {
   }, [])
 
   const win = inTauri ? getCurrentWindow() : null
-  const sideLabel = side ? 'Hide sidebar' : 'Show sidebar'
+  const first = connectors[0]
+  // Who is signed in where, and whether Sprocket answers: what the list's footer used to say
+  const who = [
+    connectors.length === 0 ? 'No connector' : connectors.length === 1 ? `${first.login} on ${first.name}` : connectors.map((c) => `${c.login} on ${c.name}`).join(', '),
+    sprocket ? 'Sprocket connected' : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
-    <div data-tauri-drag-region className="relative flex h-9 shrink-0 select-none items-center border-b bg-bar text-foreground">
-      <div data-tauri-drag-region className="flex items-center gap-2 pl-3.5">
-        <span data-tauri-drag-region className="pointer-events-none flex items-center">
-          <Mark />
-        </span>
-        <span data-tauri-drag-region className="pointer-events-none text-xs font-medium text-muted-foreground">
+    <header
+      data-tauri-drag-region
+      className="flex h-14 shrink-0 select-none items-center gap-[18px] rounded-[20px] bg-card py-2 pr-2.5 pl-[18px] text-foreground"
+    >
+      <span data-tauri-drag-region className="flex items-center gap-2.5 text-[15px] font-semibold">
+        <Logo />
+        <span data-tauri-drag-region className="pointer-events-none">
           {title}
         </span>
-      </div>
+      </span>
+      <nav aria-label="Difflet" className="flex gap-0.5">
+        {/* One screen today. A click goes back to the board, as closing the open pull request does */}
+        <button type="button" aria-current="page" onClick={unpick} className="flex h-[38px] items-center rounded-[12px] bg-muted px-3.5 text-[13px] font-semibold">
+          Reviews
+        </button>
+      </nav>
+      <span data-tauri-drag-region className="h-full flex-1" />
       <button
         type="button"
-        aria-pressed={side}
-        aria-label={sideLabel}
-        title={`${sideLabel} (Ctrl B)`}
-        onClick={toggleSide}
-        className="ml-2 flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        onClick={() => setPalette(true)}
+        className="flex h-10 w-[300px] min-w-0 shrink items-center gap-2.5 rounded-[12px] bg-muted px-3 text-left text-[13px] text-muted-foreground transition-colors hover:bg-accent"
       >
-        {side ? <PanelLeftClose className="size-4" /> : <PanelLeft className="size-4" />}
+        <Search className="size-[15px] shrink-0" aria-hidden />
+        <span className="min-w-0 flex-1 truncate">Search pull requests, or run a command…</span>
+        <kbd className="text-xs">Ctrl K</kbd>
       </button>
+      <span className="flex items-center gap-1.5">
+        <button
+          type="button"
+          aria-label="Settings"
+          title="Settings (Ctrl ,)"
+          onClick={() => openSettings()}
+          className="flex size-10 items-center justify-center rounded-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <SlidersHorizontal className="size-[18px]" />
+        </button>
+        <button
+          type="button"
+          aria-label={`Signed in: ${who}. Open the accounts`}
+          title={who}
+          onClick={() => openSettings('accounts')}
+          className="relative flex size-[34px] items-center justify-center rounded-full bg-muted text-xs font-semibold"
+        >
+          {initials(first?.login)}
+          {sprocket && <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-[var(--t-d)]" aria-hidden />}
+        </button>
+      </span>
       {win && (
-        <div className="relative ml-auto flex h-full">
+        <span className="flex items-center gap-0.5 border-l border-[var(--line)] pl-2">
           <ControlButton label="Minimize" onClick={() => void win.minimize()}>
             <Minus className="size-4" />
           </ControlButton>
@@ -79,8 +124,8 @@ export function TitleBar() {
           <ControlButton label="Close" danger onClick={() => void win.close()}>
             <X className="size-4" />
           </ControlButton>
-        </div>
+        </span>
       )}
-    </div>
+    </header>
   )
 }
