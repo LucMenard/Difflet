@@ -8,6 +8,7 @@ import {
   CircleDashed,
   CircleX,
   Clock,
+  Folder,
   GitMerge,
   GitMergeConflict,
   GitPullRequest,
@@ -15,8 +16,6 @@ import {
   GitPullRequestDraft,
   ListFilter,
   MessageSquareWarning,
-  Search,
-  Settings,
   ThumbsUp,
   X,
   type LucideIcon,
@@ -29,6 +28,7 @@ import { messageOf, type Connector, type Label, type ListTab, type PrSummary } f
 import { CHECKS } from '@/lib/checks'
 import { keyOf } from '@/lib/drag'
 import { ago } from '@/lib/dates'
+import { useLayout } from '@/lib/layout'
 import { useListPrefs } from '@/lib/listPrefs'
 import {
   activeCount,
@@ -37,6 +37,7 @@ import {
   facets,
   filterList,
   groupList,
+  laneList,
   ORDERS,
   prKeyOf,
   sortList,
@@ -47,11 +48,12 @@ import {
   type Checks,
   type CiFilter,
   type Filters,
+  type Lane,
   type Order,
   type RepoGroup,
   type Standing,
 } from '@/lib/listing'
-import { useChecks, useConnectors, useFollowedRepos, usePrList, useSprocketSession } from '@/lib/queries'
+import { useChecks, useConnectors, useFollowedRepos, usePrList } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
@@ -143,11 +145,14 @@ function Row({ pr, standing, checks, current, onPick }: { pr: PrSummary; standin
         type="button"
         onClick={onPick}
         aria-current={current ? 'true' : undefined}
-        className={cn('flex w-full flex-col gap-1 border-b py-2 pr-3.5 pl-5 text-left transition-colors hover:bg-accent/60', current && 'bg-accent')}
+        className={cn(
+          'flex min-h-[46px] w-full flex-col gap-1 rounded-[12px] py-1.5 pr-2.5 pl-3 text-left text-[13px] transition-colors hover:bg-accent',
+          current && 'bg-muted shadow-[inset_0_0_0_1px_var(--line)] hover:bg-muted',
+        )}
       >
         <span className="flex items-start gap-1.5">
           <Mark icon={STANDING[standing].icon} label={STANDING[standing].label} color={STANDING[standing].color} className="mt-[0.2rem]" />
-          <span className="line-clamp-2 min-w-0 flex-1 text-sm font-medium">
+          <span className="line-clamp-2 min-w-0 flex-1 font-semibold">
             <span className="mr-1.5 font-mono text-xs font-normal text-muted-foreground">{numberMark(pr.url, pr.number)}</span>
             {pr.title}
           </span>
@@ -210,28 +215,29 @@ function RepoHeader({
   // Read as one sentence: the icons on screen have no words
   const name = [group.repo, connector?.name, [countSaid, [standsSaid, cisSaid].filter(Boolean).join('; ')].filter(Boolean).join(': ')].filter(Boolean).join(', ')
   return (
-    <h3 className="sticky top-0 z-10 border-b bg-background">
+    <h3 className="sticky top-0 z-10 bg-card">
       <button
         type="button"
         aria-expanded={!folded}
         aria-controls={folded ? undefined : listId}
         aria-label={name}
         onClick={onToggle}
-        className={cn('flex w-full flex-col gap-1.5 bg-muted/40 px-3 py-2 text-left hover:bg-accent/60', folded && current && 'bg-accent/60')}
+        className={cn('flex min-h-10 w-full flex-col gap-1.5 rounded-[12px] px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-accent', folded && current && 'bg-accent')}
       >
-        <span className="flex items-center gap-1.5">
-          <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', !folded && 'rotate-90')} aria-hidden />
-          <span className="min-w-0 truncate font-mono text-xs font-semibold" title={group.repo}>
+        <span className="flex items-center gap-2">
+          <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-300', !folded && 'rotate-90')} aria-hidden />
+          <Folder className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden />
+          <span className="min-w-0 truncate font-semibold" title={group.repo}>
             {group.repo}
           </span>
           {connector && <span className="min-w-0 shrink-[2] truncate text-[0.7rem] font-normal text-muted-foreground">{connector.name}</span>}
           {folded && current && <span className="size-1.5 shrink-0 rounded-full bg-[var(--action)]" title="Holds the open pull request" data-holds-current />}
-          <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-[0.7rem] leading-4 font-medium text-muted-foreground tabular-nums" title={countSaid}>
+          <span className="ml-auto min-w-5 shrink-0 rounded-full bg-muted px-1.5 py-px text-center text-xs text-muted-foreground tabular-nums" title={countSaid}>
             {items.length < total ? `${items.length} of ${total}` : total}
           </span>
         </span>
         {(known.length > 0 || cis.length > 0) && (
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-5 text-[0.7rem] leading-4 font-normal text-muted-foreground tabular-nums">
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[46px] text-[0.7rem] leading-4 font-normal text-muted-foreground tabular-nums">
             {known.map((s) => {
               const Icon = STANDING[s].icon
               return (
@@ -258,12 +264,12 @@ function RepoHeader({
           </span>
         )}
         {waiting ? (
-          <span className="pl-5">
-            <span className="block h-1 animate-pulse rounded-full bg-muted-foreground/25" title="The state of its pull requests is being read" data-bar="waiting" />
+          <span className="pl-[46px]">
+            <span className="block h-[3px] animate-pulse rounded-full bg-muted-foreground/25" title="The state of its pull requests is being read" data-bar="waiting" />
           </span>
         ) : known.length > 0 ? (
-          <span className="pl-5">
-            <span className="flex h-1 gap-0.5 overflow-hidden rounded-full" title={standsSaid} data-bar={standsSaid}>
+          <span className="pl-[46px]">
+            <span className="flex h-[3px] gap-0.5 overflow-hidden rounded-full" title={standsSaid} data-bar={standsSaid}>
               {stands.map((s) => (
                 <span key={s} className="min-w-1" style={{ flexGrow: counts[s], background: STANDING[s].bar ?? STANDING[s].color }} />
               ))}
@@ -308,13 +314,13 @@ function FilterPanel({ items, checks, filters, set }: { items: PrSummary[]; chec
   const group = 'flex flex-col gap-1'
   const heading = 'text-[0.7rem] font-medium tracking-wider text-muted-foreground uppercase'
   return (
-    <div id="list-filters" className="flex max-h-[50vh] flex-col gap-2.5 overflow-y-auto border-b bg-muted/30 p-3">
+    <div id="list-filters" className="pop mb-2 flex max-h-[50vh] flex-col gap-2.5 overflow-y-auto rounded-[14px] bg-muted p-3">
       <input
         value={filters.text}
         onChange={(e) => set({ text: e.target.value })}
         placeholder="Title, number, author, label…"
         aria-label="Filter by text"
-        className="h-7 rounded-md border bg-background px-2 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
+        className="h-8 rounded-[10px] bg-card px-2.5 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
       />
       <div className={group}>
         <span className={heading} id="filter-ci">
@@ -400,28 +406,132 @@ function FilterPanel({ items, checks, filters, set }: { items: PrSummary[]; chec
   )
 }
 
-function Footer({ connectors }: { connectors: Connector[] }) {
-  const sprocket = useSprocketSession()
-  const openSettings = useApp((s) => s.openSettings)
-  // Sprocket is named only when it answers: otherwise Difflet is a pull request client and nothing more
-  const sprocketState = sprocket.data?.reachable ? 'Sprocket connected' : null
-  const hosts = connectors.length === 0 ? 'No connector' : connectors.length === 1 ? `${connectors[0].login} on ${connectors[0].name}` : `${connectors.length} connectors`
+/** A column's colour: its dot on the board */
+const LANE_TONE: Record<Lane, string> = {
+  review: 'var(--t-n)',
+  changes: 'var(--t-w)',
+  approved: 'var(--t-d)',
+  blocked: 'var(--t-f)',
+  closed: MERGED,
+}
+
+/** A pull request on the board: a card that opens it, and drags as its row does */
+function Card({ pr, standing, checks, onPick }: { pr: PrSummary; standing: Standing; checks: string | null; onPick: () => void }) {
+  const dragging = useDragging(`pr:${keyOf(pr)}`)
   return (
-    <div className="flex items-center gap-2.5 border-t px-3.5 py-2.5">
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm">{hosts}</span>
-        {sprocketState && <span className="truncate text-xs text-muted-foreground">{sprocketState}</span>}
-      </span>
-      <Button variant="ghost" size="icon" aria-label="Settings" title="Settings" onClick={() => openSettings()}>
-        <Settings className="size-4" />
-      </Button>
+    <li {...dragSource(() => ({ kind: 'pr', pr }), pr.url)} className={cn(dragging && 'opacity-45')}>
+      <button
+        type="button"
+        onClick={onPick}
+        className="flex w-full flex-col gap-2 rounded-[12px] bg-card p-3 text-left shadow-[0_0_0_1px_var(--line)] transition-[transform,box-shadow] duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_0_1px_var(--line),var(--shadow)]"
+      >
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Mark icon={STANDING[standing].icon} label={STANDING[standing].label} color={STANDING[standing].color} />
+          <span className="font-mono">{numberMark(pr.url, pr.number)}</span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <CiMark state={checks} />
+            {ago(pr.updatedAt)}
+          </span>
+        </span>
+        <span className="text-[13px] leading-[1.35] font-semibold">{pr.title}</span>
+        <span className="truncate text-xs text-muted-foreground">{pr.author ?? 'unknown'}</span>
+        {pr.labels.length > 0 && (
+          <span className="flex flex-wrap items-center gap-1">
+            {pr.labels.slice(0, ROW_LABELS).map((l) => (
+              <LabelChip key={l.name} label={l} />
+            ))}
+            {pr.labels.length > ROW_LABELS && <span className="text-[0.7rem] text-muted-foreground">+{pr.labels.length - ROW_LABELS}</span>}
+          </span>
+        )}
+      </button>
+    </li>
+  )
+}
+
+/**
+ * The board (V3), when no pull request is open: one column per lane (`laneOf`), and in each the repositories that have
+ * pull requests there, folding as they do in the list.
+ */
+function Board({
+  shown,
+  checks,
+  folded,
+  setFolded,
+  onPick,
+}: {
+  shown: PrSummary[]
+  checks: Checks
+  folded: string[]
+  setFolded: (keys: string[], fold: boolean) => void
+  onPick: (pr: PrSummary) => void
+}) {
+  const lanes = laneList(shown, checks)
+  return (
+    <div className="min-h-0 flex-1 overflow-auto px-0.5 pb-0.5">
+      <div className="grid min-w-[880px] items-start gap-2.5 pt-1" style={{ gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` }}>
+        {lanes.map((lane) => {
+          const groups = groupList(lane.items, checks)
+          return (
+            <section key={lane.id} aria-label={`${lane.label}: ${lane.items.length}`} className="flex flex-col gap-1 rounded-[16px] bg-muted p-2.5">
+              <h2 className="flex items-center gap-2 px-1.5 pt-0.5 pb-1.5 text-[13px] font-semibold" title={lane.help}>
+                <span className="size-2 rounded-full" style={{ background: LANE_TONE[lane.id] }} aria-hidden />
+                {lane.label}
+                <span className="ml-auto font-medium text-muted-foreground tabular-nums">{lane.items.length}</span>
+              </h2>
+              {groups.map((g) => {
+                const isFolded = folded.includes(g.key)
+                const listId = `lane-${lane.id}-${g.key}`
+                return (
+                  <div key={g.key} className="flex flex-col">
+                    <button
+                      type="button"
+                      aria-expanded={!isFolded}
+                      aria-controls={isFolded ? undefined : listId}
+                      onClick={() => setFolded([g.key], !isFolded)}
+                      className="flex min-h-[30px] w-full items-center gap-1.5 rounded-[8px] px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
+                    >
+                      <ChevronRight className={cn('size-3 shrink-0 transition-transform duration-300', !isFolded && 'rotate-90')} aria-hidden />
+                      <Folder className="size-[13px] shrink-0" strokeWidth={1.8} aria-hidden />
+                      <span className="min-w-0 flex-1 truncate font-semibold" title={g.repo}>
+                        {g.repo}
+                      </span>
+                      <span className="tabular-nums">{g.items.length}</span>
+                    </button>
+                    {!isFolded && (
+                      <ul id={listId} className="mb-1.5 flex flex-col gap-1.5">
+                        {g.items.map((pr) => (
+                          <Card key={prKeyOf(pr)} pr={pr} standing={standingOf(pr, checks)} checks={pr.state === 'open' ? checksOf(pr, checks) : null} onPick={() => onPick(pr)} />
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )
+              })}
+              {lane.items.length === 0 && <span className="px-1.5 py-3.5 text-center text-xs text-muted-foreground">Nothing here</span>}
+            </section>
+          )
+        })}
+      </div>
     </div>
   )
 }
 
-export function PrList() {
+/** The tabs as the canvas's chips: one pressed */
+const chip = (on: boolean) =>
+  cn('h-7 rounded-full px-2.5 text-xs font-medium whitespace-nowrap transition-colors', on ? 'bg-foreground text-card' : 'bg-muted text-muted-foreground hover:text-foreground')
+
+/** A two-way switch, as the canvas draws them */
+const seg = (on: boolean) => cn('h-7 rounded-[8px] px-2.5 text-xs font-semibold transition-colors', on ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')
+
+/**
+ * Reviews: the pull requests of a tab, grouped by repository. Beside an open pull request it is a list; with none open
+ * (`wide`) it takes the width and shows the board, or the list if you prefer it.
+ */
+export function PrList({ wide = false }: { wide?: boolean }) {
   const { tab, filters, order, panel, folded, setTab, setOrder, setFilters, clearFilters, togglePanel, setFolded } = useListPrefs()
-  const setPalette = useApp((s) => s.setPalette)
+  const closedView = useLayout((s) => s.closedView)
+  const setClosedView = useLayout((s) => s.setClosedView)
+  const showBoard = wide && closedView === 'board'
   const connectors = useConnectors()
   const all = useMemo(() => connectors.data ?? [], [connectors.data])
   const connected = all.length > 0
@@ -445,7 +555,8 @@ export function PrList() {
   const cut = (list.data ?? []).some((part) => part.cut)
   const warnings = (list.data ?? []).flatMap((part) => part.warnings.map((w) => ({ connector: part.connector, text: w })))
   // Filtering or ordering by CI before it is known would show the wrong rows without saying
-  const ciWanted = filters.ci !== 'any' || filters.standings.length > 0 || order === 'ci'
+  // The board sorts by them too
+  const ciWanted = filters.ci !== 'any' || filters.standings.length > 0 || order === 'ci' || showBoard
   const active = activeCount(filters)
   const hidden = items.length - shown.length
   const noRepos = tab === 'all' && followed.ready && repoCount === 0
@@ -481,6 +592,8 @@ export function PrList() {
         </Button>
       </div>
     )
+  } else if (showBoard) {
+    body = <Board shown={shown} checks={ci.checks} folded={folded} setFolded={setFolded} onPick={(pr) => pick({ connector: pr.connector, repo: pr.repo, number: pr.number })} />
   } else if (shown.length === 0) {
     body = <p className="m-auto p-6 text-center text-sm text-muted-foreground">{items.length > 0 ? 'Nothing matches the filters.' : 'Nothing here.'}</p>
   } else {
@@ -501,7 +614,7 @@ export function PrList() {
                 onToggle={() => setFolded([group.key], !isFolded)}
               />
               {!isFolded && (
-                <ul id={listId}>
+                <ul id={listId} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
                   {group.items.map((pr) => (
                     <Row
                       key={prKeyOf(pr)}
@@ -555,93 +668,95 @@ export function PrList() {
     )
   }
 
+  // What the list says in one line, under its title: how many stand in each column of the board
+  const laneCounts = laneList(shown, ci.checks).filter((l) => l.items.length > 0)
+  const summary = list.data && !waiting && !noRepos ? laneCounts.map((l) => `${l.items.length} ${l.label.toLowerCase()}`).join(' · ') : ''
+
   return (
-    <>
-      <div className="flex flex-col gap-2 border-b p-3">
+    <div className="flex min-h-0 flex-1 flex-col gap-0.5 p-2.5">
+      <div className="flex items-baseline gap-2.5 px-2 pt-1.5 pb-2">
+        <h1 className="text-base font-semibold">Reviews</h1>
+        <span className="min-w-0 truncate text-xs text-muted-foreground" title={summary}>
+          {summary}
+        </span>
+        {list.isFetching && !waiting && <Spinner className="size-3.5 self-center" label="Refreshing" />}
+      </div>
+      <div role="tablist" aria-label="Lists" className="flex flex-wrap gap-1 px-0.5 pb-2">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} title={t.title} onClick={() => setTab(t.id)} className={chip(tab === t.id)}>
+            {t.label}
+          </button>
+        ))}
+        <span
+          className="ml-auto self-center pr-1.5 text-xs whitespace-nowrap text-muted-foreground tabular-nums"
+          title={`${hidden > 0 ? `${shown.length} shown of ${items.length}` : `${shown.length} pull ${shown.length === 1 ? 'request' : 'requests'}`} in ${groups.length} ${groups.length === 1 ? 'repository' : 'repositories'}`}
+        >
+          {list.data && !waiting && !noRepos ? (hidden > 0 ? `${shown.length} of ${items.length}` : shown.length) : ''}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5 px-0.5 pb-2">
         <button
           type="button"
-          onClick={() => setPalette(true)}
-          className="flex h-8 items-center gap-2 rounded-md border bg-background px-2 text-left text-sm text-muted-foreground hover:bg-accent/60"
+          aria-expanded={panel}
+          aria-controls={panel ? 'list-filters' : undefined}
+          onClick={togglePanel}
+          className={cn(
+            'flex h-8 items-center gap-1.5 rounded-[10px] bg-muted px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground',
+            active > 0 && 'text-foreground shadow-[inset_0_0_0_1px_var(--m2)]',
+          )}
         >
-          <Search className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">Search pull requests…</span>
-          <kbd className="rounded border px-1.5 py-0.5 text-[0.7rem]">Ctrl K</kbd>
+          <ListFilter className="size-3.5" aria-hidden />
+          Filter
+          {active > 0 && <span className="rounded-full bg-foreground px-1.5 text-[0.65rem] leading-4 font-semibold text-background">{active}</span>}
+          <ChevronDown className={cn('size-3 transition-transform', panel && 'rotate-180')} aria-hidden />
         </button>
-        <div className="flex items-center gap-2">
-          <div role="tablist" aria-label="Lists" className="flex rounded-md bg-muted p-0.5">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                title={t.title}
-                onClick={() => setTab(t.id)}
-                className={cn('rounded px-2 py-1 text-xs font-medium whitespace-nowrap text-muted-foreground', tab === t.id && 'bg-background text-foreground shadow-sm')}
-              >
-                {t.label}
-              </button>
-            ))}
-          </div>
-          {list.isFetching && !waiting && <Spinner className="size-3.5" label="Refreshing" />}
-          <span
-            className="ml-auto text-xs whitespace-nowrap text-muted-foreground"
-            title={`${hidden > 0 ? `${shown.length} shown of ${items.length}` : `${shown.length} pull ${shown.length === 1 ? 'request' : 'requests'}`} in ${groups.length} ${groups.length === 1 ? 'repository' : 'repositories'}`}
-          >
-            {list.data && !waiting && !noRepos ? (hidden > 0 ? `${shown.length} of ${items.length}` : shown.length) : ''}
-          </span>
-        </div>
-        <div className="flex items-center gap-2">
+        {active > 0 && (
           <button
             type="button"
-            aria-expanded={panel}
-            aria-controls={panel ? 'list-filters' : undefined}
-            onClick={togglePanel}
-            className={cn('flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs text-muted-foreground hover:bg-accent/60', active > 0 && 'border-foreground/40 text-foreground')}
+            aria-label="Clear the filters"
+            title="Clear the filters"
+            onClick={clearFilters}
+            className="flex size-8 items-center justify-center rounded-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            <ListFilter className="size-3.5" aria-hidden />
-            Filter
-            {active > 0 && <span className="rounded-full bg-foreground px-1.5 text-[0.65rem] leading-4 font-semibold text-background">{active}</span>}
-            <ChevronDown className={cn('size-3 transition-transform', panel && 'rotate-180')} aria-hidden />
+            <X className="size-3.5" />
           </button>
-          {active > 0 && (
-            <button type="button" aria-label="Clear the filters" title="Clear the filters" onClick={clearFilters} className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground">
-              <X className="size-3.5" />
-            </button>
-          )}
-          {groups.length > 1 && (
-            <button
-              type="button"
-              aria-label={allFolded ? 'Unfold every repository' : 'Fold every repository'}
-              title={allFolded ? 'Unfold every repository' : 'Fold every repository'}
-              onClick={() => setFolded(groups.map((g) => g.key), !allFolded)}
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-            >
-              {allFolded ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
-            </button>
-          )}
-          <select
-            aria-label="Order"
-            value={order}
-            onChange={(e) => setOrder(e.target.value as Order)}
-            className="ml-auto h-7 min-w-0 rounded-md border bg-background px-1.5 text-xs text-muted-foreground"
+        )}
+        {groups.length > 1 && (
+          <button
+            type="button"
+            aria-label={allFolded ? 'Unfold every repository' : 'Fold every repository'}
+            title={allFolded ? 'Unfold every repository' : 'Fold every repository'}
+            onClick={() => setFolded(groups.map((g) => g.key), !allFolded)}
+            className="flex size-8 shrink-0 items-center justify-center rounded-[10px] text-muted-foreground hover:bg-accent hover:text-foreground"
           >
-            {ORDERS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
+            {allFolded ? <ChevronsUpDown className="size-3.5" /> : <ChevronsDownUp className="size-3.5" />}
+          </button>
+        )}
+        <select aria-label="Order" value={order} onChange={(e) => setOrder(e.target.value as Order)} className="ml-auto h-8 min-w-0 rounded-[10px] bg-muted px-2 text-xs text-muted-foreground">
+          {ORDERS.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+        {wide && (
+          <div role="group" aria-label="Show as" className="flex gap-0.5 rounded-[10px] bg-muted p-0.5">
+            <button type="button" aria-pressed={closedView === 'board'} onClick={() => setClosedView('board')} className={seg(closedView === 'board')}>
+              Board
+            </button>
+            <button type="button" aria-pressed={closedView === 'list'} onClick={() => setClosedView('list')} className={seg(closedView === 'list')}>
+              List
+            </button>
+          </div>
+        )}
       </div>
       {panel && <FilterPanel items={items} checks={ci.checks} filters={filters} set={setFilters} />}
       {notes.length > 0 && (
-        <div className="flex flex-col gap-1 border-b bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground" role="status">
+        <div className="mb-2 flex flex-col gap-1 rounded-[12px] bg-muted px-3 py-2 text-xs text-muted-foreground" role="status">
           {notes}
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col">{body}</div>
-      <Footer connectors={all} />
-    </>
+    </div>
   )
 }

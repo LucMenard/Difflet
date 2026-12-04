@@ -14,9 +14,19 @@ From Difflet you can:
 
 Fixing a finding or a comment with an agent comes after the first slice.
 
-The targeted UI is the canvas "Task & Agent Tracker", page V2, artboards *PR Reviewer: review a pull request* and *PR
-Reviewer: dragging a finding* (<https://claude.ai/artifact/S7Nf5NYeo2puioSakzyojM>). This document says what we build
-first and how.
+The targeted UI is the canvas "Task & Agent Tracker" (<https://claude.ai/artifact/S7Nf5NYeo2puioSakzyojM>), page
+*V3 · Final UI (A2)*, boards *Difflet · …* (before 2026-12-04: page V2, boards *PR Reviewer: …*). This document says
+what we build first and how.
+
+**The V3 look** (2026-12-04): floating panels on a ground, in the canvas's green-tinted greys (`index.css` maps its
+tokens, `--ground`, `--panel`, `--raise`, `--t-*`, onto shadcn's, so components follow). The window's own bar is the
+canvas's top bar: the screen (Reviews), the search that opens the palette, Settings, who is signed in, and the window's
+buttons. With no pull request open, Reviews takes the width and shows a **board** (or the list, in Settings ›
+Appearance). The canvas sorts the board by what agents do (to review, agents reviewing, needs your decision,
+blocked); nothing lists Sprocket's runs across pull requests, so its columns come from the host instead (`laneOf` in
+`src/lib/listing.ts`): To review, Changes requested, Approved, Blocked (conflicts or CI failing), and Closed when the
+tab has some. The pull request's pane has the list toggle and a close button that goes back to the board; the run's
+steps are lit bars; *Approve…* leads the bar at the bottom.
 
 **Status:** built so far: connectors (GitHub, GitHub Enterprise, GitLab), the list, the pull request pane with its
 Overview and Files tabs, Review, Explain, commenting on the diff and submitting a review, the command palette, drag
@@ -153,14 +163,19 @@ The screens follow the canvas:
 2. **The PR pane** (reworked on the canvas's second version):
    - the header: title, branch, *Review with Sprocket*, *Open in the browser*, *Refresh*, then two tabs;
    - **Overview**: the fields (author, checks, size, reviewers), **Agent review** (the run's steps as chips, the
-     summary, the findings with *Explain*, *Post* and *Dismiss*) and **Threads** (people's review threads in full, the resolved ones on
-     request, with *Explain* and *Reply*);
+     summary, the findings with *Explain*, *Post* and *Dismiss*) and **Conversation**, as on the V3 canvas: in time
+     order, the comments on the pull request as a whole (a badge says *Author*, *Reviewer* or *Agent* for an app or a
+     bot), the reviews sent, what was done (commits, merged, a review asked for; Sprocket's reviews from its runs; the
+     head commit's CI last, as it stands now) and the review threads in full, each with *Reply*, *Resolve
+     conversation* or *Unresolve*, and *Show in Files*. *All* or *Unresolved* (the open threads alone). *Quote* puts
+     what someone wrote ahead of your comment or reply, as a Markdown quote. *Leave a comment…* posts at once on the
+     pull request, outside your pending review;
    - **Files**: the file list, then *One file* or *All files* (each file folds, and has a *Viewed* box). A line of
      the diff is a button: a click selects it, Shift+click selects a range within its hunk, removed lines included,
      and a comment box opens under the last line with *Suggest a change*, *Ask Reviewer about this* and *Add comment*.
      Under a line sit the agent's findings (*Publish*, *Talk about this*, *Dismiss*), people's threads, your pending
      comments (*Edit*, *Delete*) and the agent's answer to you (*Turn into comment*, *Ask more*, *Hide*).
-     A thread is the same card as in the Overview (`ThreadCard`): every comment, *Explain*, *Reply*; a resolved one
+     A thread is the same card as in the Overview (`ThreadCard`): every comment, *Explain*, *Reply*, *Resolve*; a resolved one
      starts folded. A thread on the base side of an unchanged line sits under that line. A thread with no line in
      this diff (GitHub gives an outdated thread no line; GitLab keeps the old number, which would point at other
      code, so an outdated thread is never placed by it) goes in a group at the top of its file, with the line it
@@ -330,6 +345,18 @@ Built on 2026-12-01.
     allows one pending review per person per PR, so a review you started on github.com would get in the way.
 - *Reply* on a thread posts at once (GitHub: GraphQL `addPullRequestReviewThreadReply`; GitLab: a note on the
   discussion).
+- *Resolve conversation* and *Unresolve* change the thread at once (GitHub: GraphQL `resolveReviewThread`,
+  `unresolveReviewThread`, offered where GitHub says you may; GitLab: `PUT …/discussions/{id}` with `resolved`, on a
+  resolvable discussion).
+- A comment from the Conversation's box posts at once on the pull request as a whole, not in your review (GitHub:
+  `POST /repos/{o}/{r}/issues/{n}/comments`; GitLab: a note on the merge request). A network failure says it may have
+  been posted, so it isn't sent twice blindly.
+- The Conversation is read with the pull request, in the same call: GitHub's GraphQL `timelineItems` (the last 100:
+  comments, reviews, commits, merged, closed, reopened, ready or draft, force-pushed, review asked; past 100 the pane
+  says so), or its `comments` alone on an Enterprise server that doesn't know them (asked again with the older query,
+  then the plain one); GitLab's discussions, already read for the threads (the notes not on a line:
+  people's as comments, GitLab's own as events on their first line). A review of comments on lines only, and your
+  pending review, are left out: the threads show them.
 - A finding's text and its suggested change come from an agent that read the PR author's code, so they are
   untrusted: a suggestion is shown, and posted only as plain text in a comment you chose to post, never applied.
 - *Dismiss* is local: it hides the finding and keeps your reason. A later slice can send dismissals back to the
@@ -399,6 +426,12 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 | GitHub | GraphQL `markFileAsViewed`, `unmarkFileAsViewed` | The *Viewed* mark |
 | GitHub | `POST /repos/{o}/{r}/pulls/{n}/reviews` with `event` and `comments` | Your review, in one call |
 | GitHub | GraphQL `addPullRequestReviewThreadReply` | Reply on a thread |
+| GitHub | GraphQL `pullRequest.timelineItems` (or `comments`) | The Conversation |
+| GitHub | GraphQL `resolveReviewThread`, `unresolveReviewThread` | Resolve or unresolve a thread |
+| GitHub | `POST /repos/{o}/{r}/issues/{n}/comments` | A comment on the pull request, at once |
+| GitLab | `GET …/merge_requests/{n}/discussions` | Threads and the Conversation |
+| GitLab | `POST …/discussions/{id}/notes`, `PUT …/discussions/{id}` | Reply on a thread; resolve or unresolve it |
+| GitLab | `POST …/merge_requests/{n}/notes` | A comment on the merge request, at once (and a review's text) |
 | Sprocket | `GET /v1/health`, `GET /v1/workflows?for=pr` | Sign-in, the workflow menu |
 | Sprocket | `POST /v1/runs`, `GET /v1/runs?pr=`, `GET /v1/runs/{id}/findings` | Review |
 | Sprocket | `POST /v1/runs/{id}/cancel`, `POST /v1/jobs/{id}/retry`, `POST /v1/runs/{id}/show` | Run actions, "Open in Sprocket" |
@@ -408,7 +441,7 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 
 ## Your data
 
-- **To GitHub:** what you post: comments, replies, review decisions, and the commit of a fix you push (with git, as
+- **To GitHub:** what you post: comments, replies, resolved threads, review decisions, and the commit of a fix you push (with git, as
   you). Nothing else is written.
 - **To Sprocket:** the PR's repository, number, title, link, head commit and base branch, the checkout folder, and the
   text of the item you ask about with its diff hunk. Sprocket's agents read the checkout on disk and send what they

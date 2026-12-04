@@ -184,7 +184,7 @@ function Shown({ drag }: { drag: Dragged }) {
       aria-label="Where to drop it"
       // A press can't happen during a drag: one that does means the drag ended without telling us
       onMouseDown={endDrag}
-      className="absolute inset-0 z-20 flex flex-col gap-3.5 overflow-auto bg-overlay p-4 text-overlay-fg backdrop-blur-sm"
+      className="fade absolute inset-0 z-20 flex flex-col rounded-[22px] gap-3.5 overflow-auto bg-overlay p-4 text-overlay-fg backdrop-blur-sm"
     >
       <div className="flex flex-col items-center gap-1 pt-2 text-center">
         <div className="max-w-full truncate text-lg font-bold">Drop {title} on…</div>

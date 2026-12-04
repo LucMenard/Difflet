@@ -12,14 +12,7 @@ import { itemKey } from '@/lib/items'
 import { useLayout } from '@/lib/layout'
 import { useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
-
-function Empty({ side }: { side: boolean }) {
-  return (
-    <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-      {side ? 'Pick a pull request on the left.' : 'Show the sidebar (Ctrl B) or search (Ctrl K) to pick a pull request.'}
-    </div>
-  )
-}
+import { cn } from '@/lib/utils'
 
 export default function App() {
   const picked = useApp((s) => s.picked)
@@ -31,7 +24,7 @@ export default function App() {
   // Explanations come from Sprocket: without it the panel isn't there
   const sprocketReady = useSprocketReady()
 
-  // Ctrl B shows or hides the sidebar, Ctrl K opens the palette
+  // Ctrl B shows or hides the list, Ctrl K opens the palette, Ctrl , opens Settings
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
@@ -43,6 +36,9 @@ export default function App() {
         e.preventDefault()
         const app = useApp.getState()
         app.setPalette(!app.paletteOpen)
+      } else if (key === ',') {
+        e.preventDefault()
+        useApp.getState().openSettings()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -50,24 +46,29 @@ export default function App() {
   }, [])
 
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
+    // V3: floating panels on the ground. With no pull request open, the list takes the width and shows the board
+    <div className="flex h-screen flex-col gap-3.5 bg-background p-3.5 text-foreground">
       <TitleBar />
       <UpdateNotice />
       <div className="relative flex min-h-0 flex-1">
-        {side && (
-          <>
-            <aside style={{ width: sideW }} className="flex max-w-full shrink-0 flex-col" aria-label="Pull requests">
-              <PrList />
-            </aside>
-            <Resizer panel="sideW" dir={1} label="Resize sidebar" />
-          </>
+        {(side || !picked) && (
+          <section
+            aria-label="Reviews"
+            style={picked ? { width: sideW } : undefined}
+            className={cn('pane flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-card', picked ? 'max-w-full shrink-0' : 'flex-1')}
+          >
+            <PrList wide={!picked} />
+          </section>
         )}
-        <main className="min-w-0 flex-1 overflow-hidden">
-          {picked ? <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} /> : <Empty side={side} />}
-        </main>
+        {picked && side && <Resizer panel="sideW" dir={1} label="Resize the list" gap />}
+        {picked && (
+          <main className="enter min-w-0 flex-1 overflow-hidden rounded-[22px] bg-card">
+            <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} />
+          </main>
+        )}
         {picked && explaining && sprocketReady && (
           <>
-            <Resizer panel="exW" dir={-1} label="Resize explanation panel" />
+            <Resizer panel="exW" dir={-1} label="Resize explanation panel" gap />
             {/* A new item starts the panel afresh */}
             <ExplainPanel key={`${picked.connector}/${picked.repo}#${picked.number} ${itemKey(explaining)}`} id={picked} item={explaining} />
           </>

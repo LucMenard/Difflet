@@ -149,6 +149,7 @@ const detail: PrDetail = {
       originalLine: 12,
       startLine: null,
       resolved: false,
+      canResolve: true,
       outdated: false,
       diffHunk: '@@ -10,4 +10,5 @@ image:',
       comments: [
@@ -176,6 +177,7 @@ const detail: PrDetail = {
       originalLine: 10,
       startLine: null,
       resolved: true,
+      canResolve: true,
       outdated: false,
       diffHunk: null,
       comments: [
@@ -191,9 +193,44 @@ const detail: PrDetail = {
       originalLine: 7,
       startLine: null,
       resolved: false,
+      canResolve: true,
       outdated: true,
       diffHunk: null,
       comments: [{ id: 'C_5', author: 'bo', body: 'This block was duplicated from the EU file.', createdAt: new Date(Date.now() - 86400_000).toISOString(), url: 'https://github.com/acme/shop/pull/412#discussion_r5' }],
+    },
+  ],
+  conversation: [
+    { id: 'K_1', kind: 'event', author: 'ana', bot: false, body: 'added 2 commits', state: null, createdAt: new Date(Date.now() - 86400_000).toISOString(), url: null },
+    {
+      id: 'I_1',
+      kind: 'comment',
+      author: 'ana',
+      bot: false,
+      body: 'Pins the image by digest in both regions, so a re-tagged `1.4.2` can no longer change what runs.',
+      state: null,
+      createdAt: new Date(Date.now() - 86000_000).toISOString(),
+      url: 'https://github.com/acme/shop/pull/412#issuecomment-1',
+    },
+    { id: 'E_1', kind: 'event', author: 'ana', bot: false, body: 'asked luc for a review', state: null, createdAt: new Date(Date.now() - 85000_000).toISOString(), url: null },
+    {
+      id: 'I_2',
+      kind: 'comment',
+      author: 'deploy-preview[bot]',
+      bot: true,
+      body: 'Preview deployed to `shop-pr-412.preview.acme.dev`.',
+      state: null,
+      createdAt: new Date(Date.now() - 80000_000).toISOString(),
+      url: 'https://github.com/acme/shop/pull/412#issuecomment-2',
+    },
+    {
+      id: 'R_1',
+      kind: 'review',
+      author: 'bo',
+      bot: false,
+      body: 'Looks right to me. The US file can follow in another pull request.',
+      state: 'APPROVED',
+      createdAt: new Date(Date.now() - 5400_000).toISOString(),
+      url: 'https://github.com/acme/shop/pull/412#pullrequestreview-9',
     },
   ],
   warnings: [],
@@ -433,7 +470,7 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       // `?fork=1`: as if it came from a fork
       if (args.number === 412) return { ...structuredClone(detail), crossRepository: param('fork') === '1' }
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
-      return { ...detail, ...pr, state: 'OPEN', threads: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
+      return { ...detail, ...pr, state: 'OPEN', threads: [], conversation: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
     }
     case 'pr_files':
       // A long pull request, to see that "All files" stays light
@@ -501,6 +538,24 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       thread.comments.push({ id: `C_r${thread.comments.length}`, author: 'luc', body: String(args.body), createdAt: new Date().toISOString(), url: thread.comments[0]?.url ?? '' })
       return null
     }
+    case 'thread_resolve': {
+      const thread = detail.threads.find((t) => t.id === args.thread)
+      if (!thread) throw { kind: 'forge', message: 'No such thread' }
+      thread.resolved = !!args.resolved
+      return null
+    }
+    case 'pr_comment':
+      detail.conversation.push({
+        id: `I_n${detail.conversation.length}`,
+        kind: 'comment',
+        author: 'luc',
+        bot: false,
+        body: String(args.body),
+        state: null,
+        createdAt: new Date().toISOString(),
+        url: 'https://github.com/acme/shop/pull/412#issuecomment-new',
+      })
+      return null
     case 'settings':
       return { reviewWorkflow: 'review-a-pull-request' }
     case 'sprocket_session':

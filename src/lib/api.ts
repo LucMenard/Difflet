@@ -119,9 +119,27 @@ export interface Thread {
   originalLine: number | null
   startLine: number | null
   resolved: boolean
+  /** Whether you may resolve it (or unresolve it, when it is resolved) */
+  canResolve: boolean
   outdated: boolean
   diffHunk: string | null
   comments: ThreadComment[]
+}
+
+/** One entry of a pull request's conversation, outside the threads on lines */
+export interface Note {
+  id: string
+  /** A comment on the pull request as a whole, a review sent (its verdict and text), or something done */
+  kind: 'comment' | 'review' | 'event'
+  author: string | null
+  /** Written by an app or a bot */
+  bot: boolean
+  /** What a comment or review says; for an event, what was done ("merged this") */
+  body: string
+  /** A review's verdict: APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED */
+  state: string | null
+  createdAt: string
+  url: string | null
 }
 
 export interface PrDetail {
@@ -147,6 +165,8 @@ export interface PrDetail {
   reviewers: Reviewer[]
   checks: string | null
   threads: Thread[]
+  /** Comments on the pull request as a whole, reviews and events, oldest first */
+  conversation: Note[]
   warnings: string[]
 }
 
@@ -375,6 +395,9 @@ export const api = {
   reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[]; only: number[] }) =>
     call<Sent>('review_submit', { ...id, review }),
   threadReply: (id: PrId, thread: string, body: string) => call<void>('thread_reply', { ...id, thread, body }),
+  threadResolve: (id: PrId, thread: string, resolved: boolean) => call<void>('thread_resolve', { ...id, thread, resolved }),
+  /** A comment on the pull request as a whole, posted at once: not part of your review */
+  prComment: (id: PrId, body: string) => call<void>('pr_comment', { ...id, body }),
 
   reposList: () => call<RepoFolder[]>('repos_list'),
   repoLink: (connector: string, repo: string, folder: string) => call<RepoFolder>('repo_link', { connector, repo, folder }),

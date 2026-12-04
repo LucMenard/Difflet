@@ -13,6 +13,7 @@ import { openLink } from '@/lib/links'
 import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { setTheme, useTheme, type ThemePreference } from '@/lib/theme'
+import { useLayout } from '@/lib/layout'
 import { cn } from '@/lib/utils'
 
 const SECTIONS = [
@@ -22,10 +23,6 @@ const SECTIONS = [
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'updates', label: 'Updates', icon: Download },
 ] as const
-
-function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="text-xs font-medium tracking-wider text-muted-foreground uppercase">{children}</h3>
-}
 
 function Problem({ error }: { error: unknown }) {
   if (!error) return null
@@ -160,13 +157,13 @@ function Connectors() {
   const typedWeb = chosen.hosted ?? (address.trim() ? (address.includes('://') ? address.trim() : `https://${address.trim()}`) : null)
   const list = connectors.data ?? []
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
+    <div className="flex flex-col gap-3 rounded-[14px] bg-muted p-4">
       <div className="flex items-center gap-2">
         <span className="font-medium">Connectors</span>
         <span className="text-xs text-muted-foreground">Where your pull requests live. Tokens stay in Windows Credential Manager.</span>
       </div>
       {list.length > 0 && (
-        <div className="overflow-hidden rounded-md border">
+        <div className="overflow-hidden rounded-[12px] bg-card">
           {list.map((c) => (
             <ConnectorRow key={c.id} connector={c} />
           ))}
@@ -237,7 +234,7 @@ function SprocketAccount() {
   const s = session.data
   const status = !s ? 'Not connected' : s.reachable ? `Connected · ${s.address}${s.version ? ` · ${s.version}` : ''}${s.agentsReady ? '' : ' · agents not ready'}` : `Not answering · ${s.message ?? s.address}`
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
+    <div className="flex flex-col gap-3 rounded-[14px] bg-muted p-4">
       <div className="flex items-center gap-2">
         <span className="font-medium">Sprocket</span>
         <span className="text-xs text-muted-foreground">{status}</span>
@@ -302,7 +299,7 @@ function Repositories() {
         Agents read a pull request in a checkout of it, made as a git worktree of your clone at{' '}
         <code className="text-xs">.claude\worktrees\pr-&lt;number&gt;</code>. Link each repository to its clone on this computer.
       </p>
-      <div className="overflow-hidden rounded-lg border">
+      <div className="overflow-hidden rounded-[14px] bg-muted">
         {(repos.data ?? []).map((r) => (
           <div key={`${r.connector}/${r.repo}`} className="flex items-center gap-3 border-b px-3 py-2 last:border-b-0">
             <span className="font-mono text-sm">{r.repo}</span>
@@ -330,7 +327,7 @@ function Repositories() {
               aria-label="Connector"
               value={connector}
               onChange={(e) => setConnector(e.target.value)}
-              className="h-8 rounded-md border bg-background px-2 text-sm"
+              className="h-8 rounded-[10px] border border-transparent bg-background px-2 text-sm"
             >
               {list.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -375,7 +372,7 @@ function Reviews() {
           id="review-workflow"
           value={settings.data?.reviewWorkflow ?? ''}
           onChange={(e) => save.mutate({ key: 'reviewWorkflow', value: e.target.value || null })}
-          className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
+          className="h-8 max-w-sm rounded-[10px] border border-transparent bg-background px-2 text-sm"
         >
           <option value="">The first Sprocket offers</option>
           {reviewWorkflows(workflows.data).map((w) => (
@@ -393,7 +390,7 @@ function Reviews() {
           value={settings.data?.fixWorkflow ?? ''}
           onChange={(e) => save.mutate({ key: 'fixWorkflow', value: e.target.value || null })}
           disabled={fixWorkflows(workflows.data).length === 0}
-          className="h-8 max-w-sm rounded-md border bg-background px-2 text-sm"
+          className="h-8 max-w-sm rounded-[10px] border border-transparent bg-background px-2 text-sm"
         >
           <option value="">{fixWorkflows(workflows.data).length === 0 ? 'None offered' : 'The first Sprocket offers'}</option>
           {fixWorkflows(workflows.data).map((w) => (
@@ -431,27 +428,82 @@ function Reviews() {
   )
 }
 
-function Appearance() {
-  const theme = useTheme()
-  const options: [ThemePreference, string][] = [
-    ['system', 'System'],
-    ['light', 'Light'],
-    ['dark', 'Dark'],
-  ]
+/** A setting as the V3 card draws it: its name and what it does, the choice on the right */
+function Row({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
   return (
-    <div role="radiogroup" aria-label="Theme" className="flex self-start rounded-md bg-muted p-0.5">
-      {options.map(([value, label]) => (
+    <div className="flex min-h-12 items-center gap-3 rounded-[12px] bg-muted px-3 py-1.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-px">
+        <span className="text-[13px] font-semibold">{label}</span>
+        <span className="text-xs text-muted-foreground">{hint}</span>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+/** A choice of two or three, pressed one at a time */
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={label} className="flex gap-0.5 rounded-[12px] bg-card p-[3px]">
+      {options.map(([v, text]) => (
         <button
-          key={value}
+          key={v}
           type="button"
           role="radio"
-          aria-checked={theme === value}
-          onClick={() => setTheme(value)}
-          className={cn('rounded px-3 py-1 text-sm text-muted-foreground', theme === value && 'bg-background text-foreground shadow-sm')}
+          aria-checked={value === v}
+          onClick={() => onChange(v)}
+          className={cn('h-8 rounded-[9px] px-3.5 text-[13px] font-semibold text-muted-foreground', value === v && 'bg-muted text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]')}
         >
-          {label}
+          {text}
         </button>
       ))}
+    </div>
+  )
+}
+
+function Appearance() {
+  const theme = useTheme()
+  const closedView = useLayout((s) => s.closedView)
+  const setClosedView = useLayout((s) => s.setClosedView)
+  const diffMode = useLayout((s) => s.diffMode)
+  const setDiffMode = useLayout((s) => s.setDiffMode)
+  return (
+    <div className="flex flex-col gap-2.5">
+      <p className="text-[13px] leading-[1.55] text-muted-foreground">How Difflet looks and opens on this computer.</p>
+      <Row label="Theme" hint="Dark, light, or as Windows is set">
+        <Choice<ThemePreference>
+          label="Theme"
+          value={theme}
+          options={[
+            ['system', 'System'],
+            ['light', 'Light'],
+            ['dark', 'Dark'],
+          ]}
+          onChange={setTheme}
+        />
+      </Row>
+      <Row label="When no pull request is open" hint="What Reviews shows">
+        <Choice
+          label="When no pull request is open"
+          value={closedView}
+          options={[
+            ['board', 'Board'],
+            ['list', 'Wide list'],
+          ]}
+          onChange={setClosedView}
+        />
+      </Row>
+      <Row label="Diff layout" hint="When you open the Files tab">
+        <Choice
+          label="Diff layout"
+          value={diffMode}
+          options={[
+            ['one', 'One file'],
+            ['all', 'All files'],
+          ]}
+          onChange={setDiffMode}
+        />
+      </Row>
     </div>
   )
 }
@@ -467,32 +519,36 @@ export function SettingsDialog() {
   }, [close])
 
   return (
-    <div className="fixed inset-0 top-9 z-50 flex items-start justify-center bg-black/40 px-4 pt-12 pb-4" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="flex h-[40rem] max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
-        <div className="flex items-center border-b px-4 py-3">
-          <h2 id="settings-title" className="text-sm font-semibold">
-            Settings
-          </h2>
-          <Button className="ml-auto" variant="ghost" size="icon-sm" aria-label="Close settings" onClick={close}>
-            <X className="size-4" />
-          </Button>
-        </div>
+    <div className="fade fixed inset-0 top-[var(--chrome)] z-50 flex items-start justify-center bg-scrim px-4 pt-8 pb-4" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="pop flex h-[40rem] max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-[22px] bg-card shadow-float">
+        {/* The V3 settings card: its sections on a tinted side, the section on the panel */}
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Settings sections" className="flex w-48 shrink-0 flex-col gap-0.5 border-r p-2">
+          <nav aria-label="Settings sections" className="flex w-[200px] shrink-0 flex-col gap-0.5 bg-[color-mix(in_srgb,var(--raise)_60%,var(--panel))] px-2.5 py-5">
+            <h2 id="settings-title" className="px-2.5 pb-3 text-base font-semibold">
+              Settings
+            </h2>
             {SECTIONS.map(({ id, label, icon: Icon }) => (
               <button
                 key={id}
                 type="button"
                 aria-current={section === id ? 'page' : undefined}
                 onClick={() => openSettings(id)}
-                className={cn('flex h-8 items-center gap-2 rounded-md px-2 text-left text-sm text-muted-foreground', section === id && 'bg-accent font-medium text-foreground')}
+                className={cn(
+                  'flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent',
+                  section === id && 'bg-card font-semibold text-foreground shadow-[inset_0_0_0_1px_var(--line)] hover:bg-card',
+                )}
               >
                 <Icon className="size-4" /> {label}
               </button>
             ))}
           </nav>
-          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
-            <Heading>{SECTIONS.find((s) => s.id === section)?.label}</Heading>
+          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-[22px] pt-5 pb-[22px]">
+            <div className="flex items-center gap-2.5">
+              <h3 className="flex-1 text-base font-semibold">{SECTIONS.find((s) => s.id === section)?.label}</h3>
+              <Button variant="ghost" size="icon" aria-label="Close settings" onClick={close}>
+                <X className="size-4" />
+              </Button>
+            </div>
             {section === 'accounts' && (
               <>
                 <Connectors />
