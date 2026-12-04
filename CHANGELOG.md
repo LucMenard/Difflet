@@ -1,5 +1,20 @@
 # difflet
 
+## 0.3.0
+
+### Minor Changes
+
+- [#9](https://github.com/LucMenard/Difflet/pull/9) [`1e519b4`](https://github.com/LucMenard/Difflet/commit/1e519b41a5a24681dbdfbc66db6aaefe99500262) Thanks [@LucMenard](https://github.com/LucMenard)! - A new look, and the pull request's conversation:
+  
+  - A floating title bar, rounded panels and new colours, light and dark. With no pull request open, your reviews show as a board by where they stand (open, changes requested, approved, blocked), or as a wide list (Settings › Appearance).
+  - **Conversation** in the Overview: comments on the pull request, reviews, commits and other events, Sprocket's reviews and the review threads, in order. Show all, or the unresolved threads only.
+  - Comment on the pull request right away, outside your pending review; quote what someone wrote; resolve or unresolve a thread, on GitHub and GitLab.
+  - Sprocket's own logo where Sprocket is at work.
+
+### Patch Changes
+
+- [#9](https://github.com/LucMenard/Difflet/pull/9) [`1e519b4`](https://github.com/LucMenard/Difflet/commit/1e519b41a5a24681dbdfbc66db6aaefe99500262) Thanks [@LucMenard](https://github.com/LucMenard)! - Difflet's icon, in the taskbar and the installer, is now the leaf. While something loads, the leaf comes together: its halves slide in from opposite corners and meet, then the minus and the plus pop in. With reduced motion it stays still.
+
 ## 0.2.0
 
 ### Minor Changes
