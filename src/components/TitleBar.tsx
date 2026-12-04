@@ -36,7 +36,7 @@ function initials(login: string | undefined): string {
  * search that opens the command palette, Settings, who is signed in, and the window's three buttons.
  */
 export function TitleBar() {
-  const [title, setTitle] = useState('Difflet')
+  const [title, setTitle] = useState('LeafDiff')
   const [maximized, setMaximized] = useState(false)
   const setPalette = useApp((s) => s.setPalette)
   const openSettings = useApp((s) => s.openSettings)
@@ -47,7 +47,7 @@ export function TitleBar() {
   useEffect(() => {
     if (!inTauri) return
     const win = getCurrentWindow()
-    // "Difflet Dev" in the development build, as its own config says
+    // "LeafDiff Dev" in the development build, as its own config says
     win.title().then(setTitle).catch(() => {})
     const sync = () => win.isMaximized().then(setMaximized).catch(() => {})
     void sync()
@@ -76,7 +76,7 @@ export function TitleBar() {
           {title}
         </span>
       </span>
-      <nav aria-label="Difflet" className="flex gap-0.5">
+      <nav aria-label="LeafDiff" className="flex gap-0.5">
         {/* One screen today. A click goes back to the board, as closing the open pull request does */}
         <button type="button" aria-current="page" onClick={unpick} className="flex h-[38px] items-center rounded-[12px] bg-muted px-3.5 text-[13px] font-semibold">
           Reviews

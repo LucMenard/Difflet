@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" role="img" aria-labelledby="t">
-  <title id="t">Difflet</title>
+  <title id="t">LeafDiff</title>
   <rect x="0.5" y="0.5" width="63" height="63" rx="15" fill="#16594A"/>
   <path d="M16 48 C16 28 28 16 49 15 Z" fill="#FF9B7F"/>
   <path d="M16 48 L49 15 C48 36 36 48 16 48 Z" fill="#7FE3AB"/>

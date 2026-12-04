@@ -1,4 +1,4 @@
-// Runs the Tauri CLI. `tauri dev` is always the development build, "Difflet Dev": its own identifier and icon
+// Runs the Tauri CLI. `tauri dev` is always the development build, "LeafDiff Dev": its own identifier and icon
 // (src-tauri/tauri.dev.conf.json), so it runs next to the installed app and can't be mistaken for it.
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'

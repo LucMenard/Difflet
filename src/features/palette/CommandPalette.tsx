@@ -277,13 +277,13 @@ function PaletteForPr({ id, onClose }: { id: PrId; onClose: () => void }) {
     )
   }
   const ref = pr ? `${pr.repo}${pr.url.includes('/merge_requests/') ? '!' : '#'}${pr.number}` : 'this pull request'
-  return <PaletteUI onClose={onClose} groups={[{ label: `Actions on ${ref}`, items: actions }, prGroup, { label: 'Difflet', items: general }]} />
+  return <PaletteUI onClose={onClose} groups={[{ label: `Actions on ${ref}`, items: actions }, prGroup, { label: 'LeafDiff', items: general }]} />
 }
 
 function PaletteBare({ onClose }: { onClose: () => void }) {
   const prGroup = usePrGroup()
   const general = useGeneralCommands()
-  return <PaletteUI onClose={onClose} groups={[prGroup, { label: 'Difflet', items: general }]} />
+  return <PaletteUI onClose={onClose} groups={[prGroup, { label: 'LeafDiff', items: general }]} />
 }
 
 /** Ctrl K: find a pull request, or run an action on the one that is open */

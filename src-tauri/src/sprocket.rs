@@ -1,4 +1,4 @@
-//! Sprocket, the app that runs the agents: signing in to it, and the calls Difflet makes (the workflows offered
+//! Sprocket, the app that runs the agents: signing in to it, and the calls LeafDiff makes (the workflows offered
 //! for pull requests, a pull request's runs and their findings, starting or stopping a review, and questions).
 //!
 //! Taken from Tracket's client. The address and token are kept in Credential Manager and the token never reaches the
@@ -14,11 +14,14 @@ use crate::db::{Db, pr_key};
 use crate::error::{AppError, Result};
 use crate::forge::{Connector, connector_for};
 
-const KEYRING_SERVICE: &str = "com.difflet.app";
-const KEYRING_USER: &str = "sprocket";
+const KEYRING_SERVICE: &str = "com.leafdiff.app";
+pub(crate) const KEYRING_USER: &str = "sprocket";
 /// Where Sprocket keeps its own token, read once at sign-in when Sprocket runs on this computer
 const SPROCKET_SERVICE: &str = "sprocket";
 const SPROCKET_USER: &str = "api-token";
+/// How this app names itself to Sprocket, before the person's name. Still its old name: Sprocket shows "Started from
+/// Difflet" for it, and takes a name it doesn't know for Tracket's. To change once Sprocket knows LeafDiff.
+pub(crate) const SENDER: &str = "Difflet";
 /// Sprocket's limits on a question and its context
 const MAX_QUESTION: usize = 4000;
 const MAX_CONTEXT: usize = 20000;
@@ -30,7 +33,7 @@ impl SprocketHttp {
     pub fn new() -> Self {
         Self(
             reqwest::Client::builder()
-                .user_agent(concat!("Difflet/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("LeafDiff/", env!("CARGO_PKG_VERSION")))
                 .timeout(std::time::Duration::from_secs(20))
                 .no_proxy()
                 .build()
@@ -368,7 +371,7 @@ pub async fn sprocket_start_review(
         "workflow": review.workflow,
         "pullRequest": review.pull_request.json(&connector, &checkout)?,
         "folder": checkout.folder,
-        "startedBy": format!("Difflet: {}", review.started_by.trim()),
+        "startedBy": format!("{SENDER}: {}", review.started_by.trim()),
     });
     send(&http, &conn, Method::POST, "/v1/runs", Some(body)).await
 }
@@ -427,7 +430,7 @@ pub async fn sprocket_ask(http: tauri::State<'_, SprocketHttp>, db: tauri::State
         "question": question,
         "pullRequest": ask.pull_request.json(&connector, &checkout)?,
         "fromJob": ask.from_job,
-        "askedBy": format!("Difflet: {}", ask.asked_by.trim()),
+        "askedBy": format!("{SENDER}: {}", ask.asked_by.trim()),
     });
     let view = send(&http, &conn, Method::POST, "/v1/questions", Some(body)).await?;
     let id = view["id"].as_str().ok_or_else(|| error("Sprocket didn't say which question it is"))?;

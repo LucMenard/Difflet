@@ -227,7 +227,7 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
       : moved
         ? 'The pull request has new commits since this fix was made: discard it and ask again.'
         : data?.blocked
-          ? `${data.blocked} Difflet doesn't push what it can't show: read it in the checkout and push it yourself, or discard it.`
+          ? `${data.blocked} LeafDiff doesn't push what it can't show: read it in the checkout and push it yourself, or discard it.`
           : null
   const error = push.error ?? discard.error ?? stop.error
 

@@ -217,7 +217,7 @@ jobs:
         with:
           args: --config src-tauri/tauri.release.conf.json
           tagName: v${{ env.VERSION }}
-          releaseName: Difflet v${{ env.VERSION }}
+          releaseName: LeafDiff v${{ env.VERSION }}
           releaseCommitish: ${{ needs.version.outputs.sha }}
           releaseDraft: false
           prerelease: false
@@ -248,14 +248,14 @@ jobs:
             cat <<'EOF'
           ## Install
 
-          Download **Difflet_*_x64-setup.exe** below and run it. Windows only. Difflet reads pull requests by itself
+          Download **LeafDiff_*_x64-setup.exe** below and run it. Windows only. LeafDiff reads pull requests by itself
           and needs git on the `PATH`. Reviews by agents, explanations and fixes come from
           [Sprocket](https://github.com/LucMenard/Sprocket), which must run on the same computer for them.
 
           The installer isn't code-signed yet, so Windows SmartScreen may warn about an unknown publisher:
           choose **More info**, then **Run anyway**. Updates inside the app are signed and verified.
 
-          Already installed? Difflet offers this update by itself.
+          Already installed? LeafDiff offers this update by itself.
 
           EOF
             # What changed: the changesets of this version, gathered in CHANGELOG.md by the version job

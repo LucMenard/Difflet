@@ -1,4 +1,4 @@
-//! GitLab, on gitlab.com or self-hosted: how Difflet reads merge requests there (REST API v4).
+//! GitLab, on gitlab.com or self-hosted: how LeafDiff reads merge requests there (REST API v4).
 //!
 //! A merge request is shown as a pull request: its `iid` is the number, its project's full path (`group/sub/project`)
 //! the repository, its diff notes the review threads, its head pipeline the checks.

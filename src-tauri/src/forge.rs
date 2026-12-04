@@ -1,4 +1,4 @@
-//! Connectors: the code hosts Difflet reads pull requests from. A connector is one account on one host: GitHub
+//! Connectors: the code hosts LeafDiff reads pull requests from. A connector is one account on one host: GitHub
 //! (github.com), GitHub Enterprise (a server of its own, or `*.ghe.com`), GitLab (gitlab.com) or a self-hosted GitLab.
 //! Several can be set up at once; the list shows them all together.
 //!
@@ -23,11 +23,11 @@ use serde_json::Value;
 use crate::db::Db;
 use crate::error::{AppError, Result};
 
-const KEYRING_SERVICE: &str = "com.difflet.app";
+pub(crate) const KEYRING_SERVICE: &str = "com.leafdiff.app";
 
 pub fn build_http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("Difflet/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("LeafDiff/", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(20))
         // A token must not follow a redirect to another address
         .redirect(reqwest::redirect::Policy::none())
@@ -182,8 +182,13 @@ fn keychain(e: keyring::Error) -> AppError {
     AppError::new("keychain", e.to_string())
 }
 
+/// The name of a connector's entry in Credential Manager.
+pub(crate) fn keychain_user(id: &str) -> String {
+    format!("connector:{id}")
+}
+
 fn entry(id: &str) -> Result<Entry> {
-    Entry::new(KEYRING_SERVICE, &format!("connector:{id}")).map_err(keychain)
+    Entry::new(KEYRING_SERVICE, &keychain_user(id)).map_err(keychain)
 }
 
 pub fn token_of(id: &str) -> Result<String> {
@@ -191,14 +196,6 @@ pub fn token_of(id: &str) -> Result<String> {
         Ok(token) => Ok(token),
         Err(keyring::Error::NoEntry) => Err(AppError::new("auth", "This connector has no token: paste one in Settings › Connectors")),
         Err(e) => Err(keychain(e)),
-    }
-}
-
-/// The single GitHub token of the version before connectors (`com.difflet.app` / `github`): not read any more, so not
-/// kept either.
-pub fn forget_legacy_token() {
-    if let Ok(entry) = Entry::new(KEYRING_SERVICE, "github") {
-        let _ = entry.delete_credential();
     }
 }
 
@@ -674,7 +671,7 @@ fn shape(token: &str) -> String {
     let length = token.chars().count();
     match kind {
         Some(kind) => format!("looks like {kind}, {length} characters long"),
-        None => format!("has no prefix Difflet knows, and is {length} characters long"),
+        None => format!("has no prefix LeafDiff knows, and is {length} characters long"),
     }
 }
 
@@ -1013,14 +1010,14 @@ mod tests {
     }
 
     /// Against a real host, with a token from the environment (never saved):
-    /// `$env:DIFFLET_KIND="github"; $env:DIFFLET_ADDRESS="git.acme.net"; $env:DIFFLET_TOKEN="…"; cargo test -- --ignored live`
+    /// `$env:LEAFDIFF_KIND="github"; $env:LEAFDIFF_ADDRESS="git.acme.net"; $env:LEAFDIFF_TOKEN="…"; cargo test -- --ignored live`
     #[test]
     #[ignore]
     fn live_reads_the_user_the_lists_and_one_pull_request() {
         let var = |k: &str| std::env::var(k).unwrap_or_default();
-        let kind = Kind::parse(&var("DIFFLET_KIND")).expect("DIFFLET_KIND is github or gitlab");
-        let web = normalize_web(&var("DIFFLET_ADDRESS"), kind).unwrap();
-        let token = var("DIFFLET_TOKEN");
+        let kind = Kind::parse(&var("LEAFDIFF_KIND")).expect("LEAFDIFF_KIND is github or gitlab");
+        let web = normalize_web(&var("LEAFDIFF_ADDRESS"), kind).unwrap();
+        let token = var("LEAFDIFF_TOKEN");
         tauri::async_runtime::block_on(async {
             let http = build_http_client();
             let cache = Cache::default();

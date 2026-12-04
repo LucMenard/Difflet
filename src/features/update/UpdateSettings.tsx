@@ -19,7 +19,7 @@ export function UpdateSettings() {
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-sm">You have Difflet {version.data ?? ''}.</p>
+      <p className="text-sm">You have LeafDiff {version.data ?? ''}.</p>
       <div className="flex flex-wrap items-center gap-3">
         <Button variant="outline" disabled={busy || !canUpdate} onClick={() => void check(true)}>
           {status.kind === 'checking' ? 'Checking…' : 'Check for updates'}
@@ -45,7 +45,7 @@ export function UpdateSettings() {
 
       <label className="mt-2 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
-        Check for updates when Difflet starts
+        Check for updates when LeafDiff starts
       </label>
       <p className="pl-6 text-xs text-muted-foreground">When a new version is found, a band under the title bar offers to install it. Nothing is installed without you.</p>
 

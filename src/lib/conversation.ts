@@ -5,7 +5,7 @@ import type { Note, PrDetail, Run, Thread } from './api.ts'
 export type Entry =
   | { kind: 'note'; key: string; at: string; note: Note }
   | { kind: 'thread'; key: string; at: string; thread: Thread }
-  /** Something Difflet knows of without the host: Sprocket's reviews, the head commit's checks */
+  /** Something LeafDiff knows of without the host: Sprocket's reviews, the head commit's checks */
   | { kind: 'event'; key: string; at: string | null; who: string; text: string; tone: string }
 
 export type ConvFilter = 'all' | 'unresolved'

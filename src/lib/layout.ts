@@ -26,7 +26,7 @@ export const LIMITS = {
 } as const
 
 const DEFAULTS: Layout = { side: true, sideW: 384, exW: 460, fileW: 260, diffMode: 'one', description: true, closedView: 'board' }
-const KEY = 'difflet-layout'
+const KEY = 'leafdiff-layout'
 
 function clamp(key: keyof typeof LIMITS, value: unknown): number {
   const [min, max] = LIMITS[key]

@@ -1,11 +1,11 @@
 //! Fix: an agent of Sprocket changes the files of a pull request's checkout to fix what you point at (a finding, a
-//! reviewer's comment). Nothing leaves this computer by itself: you read the change here, and Difflet commits and
+//! reviewer's comment). Nothing leaves this computer by itself: you read the change here, and LeafDiff commits and
 //! pushes it to the pull request's branch when you click.
 //!
 //! - One fix at a time per pull request, kept in `fixes` with the commit it started from.
 //! - The agent's run is Sprocket's. On a pull request it asks before every change, as the code is someone else's.
 //!   That Sprocket keeps the agent's writes to what you approve is relied on here: what it writes outside the
-//!   checkout (git's own configuration, say) is neither shown nor undone by Difflet.
+//!   checkout (git's own configuration, say) is neither shown nor undone by LeafDiff.
 //! - What is pushed is one commit of yours on the commit the fix started from, whatever the agent committed itself:
 //!   only the change you were shown (its mark is checked again when pushing), and no history of the agent's.
 //! - A change that can't be shown whole (content that isn't text, a repository inside the repository, a diff too long)
@@ -174,7 +174,7 @@ fn push_error(e: String) -> AppError {
 fn one_push_target(path: &Path, connector: &Connector, repo: &str) -> Result<()> {
     let urls = git(path, &["config", "--get-all", "remote.origin.url"]).unwrap_or_default();
     if urls.lines().count() != 1 {
-        return Err(AppError::new("git", "This clone's origin has several addresses: Difflet pushes only to a single one"));
+        return Err(AppError::new("git", "This clone's origin has several addresses: LeafDiff pushes only to a single one"));
     }
     // None set: git answers with an error
     let push = git(path, &["config", "--get-all", "remote.origin.pushurl"]).unwrap_or_default();
@@ -238,13 +238,13 @@ fn clone_of(db: &Db, connector: &Connector, repo: &str) -> Result<String> {
     db.clone_of(&connector.id, repo)?.ok_or_else(|| AppError::new("noClone", format!("Link {repo} to a local clone in Settings › Repositories first")))
 }
 
-/// Whether Difflet may push to the pull request's branch: open, and not from a fork.
+/// Whether LeafDiff may push to the pull request's branch: open, and not from a fork.
 fn pushable(detail: &PrDetail) -> Result<()> {
     if detail.state != "OPEN" {
         return Err(AppError::new("closed", "This pull request is closed: there is nothing to fix on it"));
     }
     if detail.cross_repository {
-        return Err(AppError::new("fork", "This pull request comes from a fork: Difflet can't push to its branch"));
+        return Err(AppError::new("fork", "This pull request comes from a fork: LeafDiff can't push to its branch"));
     }
     check_branch(&detail.head_ref).map_err(|_| AppError::invalid("The pull request's branch has a name the app can't use"))
 }
@@ -331,7 +331,7 @@ pub async fn fix_start(
         "workflow": fix.workflow,
         "pullRequest": pr.json(&connector, &checkout)?,
         "folder": checkout.folder,
-        "startedBy": format!("Difflet: {}", fix.started_by.trim()),
+        "startedBy": format!("{}: {}", sprocket::SENDER, fix.started_by.trim()),
         "request": request,
     });
     match sprocket::send(&http, &sprocket::connection()?, Method::POST, "/v1/runs", Some(body)).await {

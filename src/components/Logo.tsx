@@ -1,7 +1,7 @@
 import { cn } from '@/lib/utils'
 
 /**
- * Difflet's mark from the V3 canvas: a leaf split in two halves, a minus on one and a plus on the other. The leaf sways,
+ * LeafDiff's mark from the V3 canvas: a leaf split in two halves, a minus on one and a plus on the other. The leaf sways,
  * faster while agents are at work on a pull request (`busy`).
  */
 export function Logo({ busy, className }: { busy?: boolean; className?: string }) {

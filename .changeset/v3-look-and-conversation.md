@@ -1,5 +1,5 @@
 ---
-"difflet": minor
+"leafdiff": minor
 ---
 
 A new look, and the pull request's conversation:

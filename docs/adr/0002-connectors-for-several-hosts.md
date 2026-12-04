@@ -4,7 +4,7 @@ Date: 2026-12-01. Status: accepted.
 
 ## Context
 
-Difflet first read pull requests from github.com only, with one token. The first real user's pull requests live on a
+LeafDiff first read pull requests from github.com only, with one token. The first real user's pull requests live on a
 GitHub Enterprise host, and they want to follow repositories on several hosts at once: GitHub, GitHub Enterprise,
 GitLab and a self-hosted GitLab.
 
@@ -12,7 +12,7 @@ GitLab and a self-hosted GitLab.
 
 - A **connector** is one account on one host: a kind (GitHub or GitLab), a name, the host's web address, and the
   login its token belongs to. Several can be set up at once, in Settings › Accounts. Each token is kept in Credential
-  Manager under its own entry (`com.difflet.app` / `connector:<id>`).
+  Manager under its own entry (`com.leafdiff.app` / `connector:<id>`).
 - The API address comes from the web address: `api.github.com` for github.com, `api.<name>.ghe.com` for GitHub
   Enterprise Cloud with data residency, `<host>/api/v3` (REST) and `<host>/api/graphql` for a GitHub Enterprise
   server, `<web>/api/v4` for GitLab (a path prefix such as `/gitlab` is kept). https only.
