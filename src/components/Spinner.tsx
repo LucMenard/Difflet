@@ -1,14 +1,18 @@
 import { cn } from '@/lib/utils'
 
-const STROKES = ['M300 270 L512 520', 'M724 270 L512 520', 'M512 520 L512 770']
-
-/** The logo's three strokes (see `.spinner` in index.css): the light passes from one to the next. */
+/**
+ * The leaf loading (the canvas's D2, see `.df-ld-*` in index.css): its halves slide in from opposite corners and meet,
+ * then the minus and the plus pop in. With reduced motion it is the leaf at rest.
+ */
 export function Spinner({ className, label = 'Loading' }: { className?: string; label?: string }) {
   return (
-    <svg role="img" aria-label={label} viewBox="250 220 524 600" className={cn('spinner size-4', className)}>
-      {STROKES.map((d) => (
-        <path key={d} d={d} />
-      ))}
+    <svg role="img" aria-label={label} viewBox="0 0 64 64" className={cn('size-4 shrink-0', className)}>
+      <rect x="0.5" y="0.5" width="63" height="63" rx="15" fill="#16594A" />
+      <path className="df-ld-m" d="M16 48 C16 28 28 16 49 15 Z" fill="#FF9B7F" />
+      <path className="df-ld-p" d="M16 48 L49 15 C48 36 36 48 16 48 Z" fill="#7FE3AB" />
+      <path className="df-ld-rib" d="M11.5 52.5 L44 20" stroke="#16594A" strokeWidth="2.6" strokeLinecap="round" />
+      <path className="df-ld-gm" d="M21.5 26.5 H29.5" stroke="#16594A" strokeWidth="3" strokeLinecap="round" />
+      <path className="df-ld-gp" d="M34.5 38.5 H42.5 M38.5 34.5 V42.5" stroke="#16594A" strokeWidth="3" strokeLinecap="round" />
     </svg>
   )
 }
