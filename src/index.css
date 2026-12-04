@@ -126,7 +126,7 @@
     --btn-fg: #FFFFFF;
     --shadow: 0 18px 40px rgba(30, 40, 35, 0.12);
     --scrim: rgba(25, 30, 28, 0.28);
-    /* Difflet's three greens: soft, a selection, a point */
+    /* Difflet's three greens: the spinner, a selection, a point */
     --m1: #A9BDB5;
     --m2: #3F8169;
     --m3: #22604D;
@@ -321,6 +321,50 @@
     cursor: not-allowed;
   }
 }
+/* The spinner: the logo's three strokes, the light passing from one to the next */
+:root {
+  --spinner-1: var(--m1);
+  --spinner-2: var(--m2);
+  --spinner-3: var(--m3);
+}
+.spinner {
+  flex-shrink: 0;
+  overflow: visible;
+}
+.spinner path {
+  fill: none;
+  stroke-width: 92;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: spinner-relay 1.2s ease-in-out infinite;
+}
+.spinner path:nth-child(1) {
+  stroke: var(--spinner-1);
+}
+.spinner path:nth-child(2) {
+  stroke: var(--spinner-2);
+  animation-delay: 0.15s;
+}
+.spinner path:nth-child(3) {
+  stroke: var(--spinner-3);
+  animation-delay: 0.3s;
+}
+@keyframes spinner-relay {
+  0%,
+  60%,
+  100% {
+    opacity: 0.22;
+  }
+  25% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner path {
+    animation: none;
+  }
+}
+
 /* Native controls and scrollbars follow the active theme */
 :root {
   color-scheme: light;
@@ -515,22 +559,7 @@
 .df-leaf.busy {
   animation-duration: 3s;
 }
-/* The logo loading (the canvas's D2): the minus half slides in from the top right, the plus half from the bottom left;
-   they meet, the midrib shows, then the minus and the plus pop in; all fade and start again. */
-@keyframes df-ld-m { 0% { transform: translate(20px, -20px); opacity: 0; } 32% { transform: translate(0, 0); opacity: 1; } 88% { transform: translate(0, 0); opacity: 1; } 100% { transform: translate(0, 0); opacity: 0; } }
-@keyframes df-ld-p { 0% { transform: translate(-20px, 20px); opacity: 0; } 32% { transform: translate(0, 0); opacity: 1; } 88% { transform: translate(0, 0); opacity: 1; } 100% { transform: translate(0, 0); opacity: 0; } }
-@keyframes df-ld-rib { 0%, 30% { opacity: 0; } 40% { opacity: 1; } 88% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes df-ld-gm { 0%, 40% { transform: scale(0); opacity: 0; } 50% { transform: scale(1.35); opacity: 1; } 56% { transform: scale(1); opacity: 1; } 88% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
-@keyframes df-ld-gp { 0%, 52% { transform: scale(0); opacity: 0; } 62% { transform: scale(1.35); opacity: 1; } 68% { transform: scale(1); opacity: 1; } 88% { transform: scale(1); opacity: 1; } 100% { transform: scale(1); opacity: 0; } }
-.df-ld-m, .df-ld-p { transform-box: view-box; animation: 2.4s cubic-bezier(0.2, 0.8, 0.2, 1) infinite; }
-.df-ld-m { animation-name: df-ld-m; }
-.df-ld-p { animation-name: df-ld-p; }
-.df-ld-rib { animation: df-ld-rib 2.4s infinite; }
-.df-ld-gm, .df-ld-gp { transform-box: fill-box; transform-origin: center; animation: 2.4s ease-out infinite; }
-.df-ld-gm { animation-name: df-ld-gm; }
-.df-ld-gp { animation-name: df-ld-gp; }
 @media (prefers-reduced-motion: reduce) {
   .pane { transition: none; }
-  .enter, .pop, .fade, .run-seg, .run-edge::before, .df-leaf,
-  .df-ld-m, .df-ld-p, .df-ld-rib, .df-ld-gm, .df-ld-gp { animation: none !important; }
+  .enter, .pop, .fade, .run-seg, .run-edge::before, .df-leaf { animation: none !important; }
 }

@@ -1,5 +1,16 @@
 # difflet
 
+## 0.2.0
+
+### Minor Changes
+
+- [#6](https://github.com/LucMenard/Difflet/pull/6) [`2c099f1`](https://github.com/LucMenard/Difflet/commit/2c099f1b97d0dff90828640309aeed77f344bc77) Thanks [@LucMenard](https://github.com/LucMenard)! - A new look, and the pull request's conversation:
+  
+  - A floating title bar, rounded panels and new colours, light and dark. With no pull request open, your reviews show as a board by where they stand (open, changes requested, approved, blocked), or as a wide list (Settings › Appearance).
+  - **Conversation** in the Overview: comments on the pull request, reviews, commits and other events, Sprocket's reviews and the review threads, in order. Show all, or the unresolved threads only.
+  - Comment on the pull request right away, outside your pending review; quote what someone wrote; resolve or unresolve a thread, on GitHub and GitLab.
+  - Sprocket's own logo where Sprocket is at work.
+
 ## 0.1.0
 
 ### Minor Changes
