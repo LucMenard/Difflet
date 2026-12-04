@@ -2,5 +2,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    difflet_lib::run();
+    leafdiff_lib::run();
 }

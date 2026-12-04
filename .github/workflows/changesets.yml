@@ -43,6 +43,6 @@ jobs:
           fi
 
           cat <<'MSG'
-          ::error title=Missing changeset::Add a changeset: run "npm run changeset", pick minor for a feature or patch for a fix, and describe the change for the people who use Difflet. If nobody will notice the change, run "npm run changeset -- --empty" instead. Commit the file it creates.
+          ::error title=Missing changeset::Add a changeset: run "npm run changeset", pick minor for a feature or patch for a fix, and describe the change for the people who use LeafDiff. If nobody will notice the change, run "npm run changeset -- --empty" instead. Commit the file it creates.
           MSG
           exit 1

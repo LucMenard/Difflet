@@ -27,7 +27,7 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(180);
 /// One checkout at a time: two fetches or worktree changes on the same clone would trip over git's locks
 pub(crate) static GIT_LOCK: Mutex<()> = Mutex::new(());
 
-/// Where git is told to look for its hooks: an empty folder of Difflet's, so that none runs.
+/// Where git is told to look for its hooks: an empty folder of LeafDiff's, so that none runs.
 static NO_HOOKS: OnceLock<PathBuf> = OnceLock::new();
 
 /// Says where that folder is, once, when the app starts. Left unsaid (the tests), it is made in the temporary folder.
@@ -46,7 +46,7 @@ pub(crate) fn empty_dir(dir: &Path) -> std::result::Result<(), String> {
 }
 
 fn no_hooks() -> std::result::Result<&'static Path, String> {
-    let dir = NO_HOOKS.get_or_init(|| std::env::temp_dir().join(format!("difflet-no-hooks-{}", std::process::id())));
+    let dir = NO_HOOKS.get_or_init(|| std::env::temp_dir().join(format!("leafdiff-no-hooks-{}", std::process::id())));
     empty_dir(dir)?;
     Ok(dir)
 }

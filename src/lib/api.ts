@@ -405,7 +405,7 @@ export const api = {
 
   itemQuestions: (id: PrId) => call<Record<string, string>>('item_questions', { ...id }),
   itemQuestionForget: (id: PrId, item: string) => call<void>('item_question_forget', { ...id, item }),
-  /** The files you marked as viewed, with the mark of the diff you viewed (kept in Difflet only) */
+  /** The files you marked as viewed, with the mark of the diff you viewed (kept in LeafDiff only) */
   viewedFiles: (id: PrId) => call<Record<string, string>>('viewed_files', { ...id }),
   setViewed: (id: PrId, path: string, mark: string | null) => call<void>('set_viewed', { ...id, path, mark }),
   dismissedFindings: (id: PrId) => call<Record<string, string | null>>('dismissed_findings', { ...id }),

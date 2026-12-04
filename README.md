@@ -1,8 +1,11 @@
-# Difflet
+# LeafDiff
 
 A desktop client for reviewing GitHub pull requests with Claude agents, run through [Sprocket](../sprocket). A
 companion to Sprocket and [Tracket](../tracket). How it is built and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 and [docs/adr](docs/adr).
+
+LeafDiff was called Difflet up to v0.2.0. It installs next to Difflet, and the first time it starts it takes over
+Difflet's connectors, their tokens and the rest of what Difflet kept. Difflet's own copies stay where they are.
 
 ## What it does so far
 
@@ -21,7 +24,7 @@ and [docs/adr](docs/adr).
   list; Ctrl K searches it.
 - **The pull request**, in two tabs:
   - *Overview*: its fields and checks, the agents' review, the open review threads;
-  - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in Difflet only: it doesn't change the
+  - *Files*: one file's diff or all of them, each file with a *Viewed* box (kept in LeafDiff only: it doesn't change the
     host's own; a file that changes is to view again).
 - **Review threads**: what people said shows in full, in the Overview and under its line in the diff, with *Reply*
   right there. A resolved thread starts folded. A thread whose line the diff no longer shows (left on an older
@@ -39,8 +42,8 @@ and [docs/adr](docs/adr).
   the lines you selected with *Ask Reviewer about this*: that answer shows under the line, for you only, until you
   turn it into a comment. The agent only reads.
 - **Fix**: on a finding or a review thread, *Fix* asks an agent of Sprocket to change the code in the pull request's
-  checkout. You approve each of its changes in Sprocket, then read the result in Difflet as a diff. Nothing leaves
-  your computer until you click *Push*: Difflet then commits the change as you, as one commit, and pushes it to the
+  checkout. You approve each of its changes in Sprocket, then read the result in LeafDiff as a diff. Nothing leaves
+  your computer until you click *Push*: LeafDiff then commits the change as you, as one commit, and pushes it to the
   pull request's branch, only if that branch hasn't moved since. A change it can't show whole (a file that isn't
   text, a very long diff) isn't pushed. *Discard* drops it. Not for pull requests from a fork. It needs a workflow in Sprocket that is
   both offered on pull requests and runs what you ask, like its *Fix on a pull request* example.
@@ -49,13 +52,13 @@ and [docs/adr](docs/adr).
   list, and drop it on what to do with it: a review workflow, *Explain*, *Approve…*, *Add to your review*,
   *Dismiss*, *Reply*, *Mark as viewed*… A drop does what the matching button does, and never posts by itself.
 
-- **Updates**: an installed Difflet looks for a new version on GitHub when it starts (Settings › Updates turns that
+- **Updates**: an installed LeafDiff looks for a new version on GitHub when it starts (Settings › Updates turns that
   off, and checks on demand). A band under the title bar offers to install it; nothing is installed without a click,
   and an update is verified against a signature first.
 
 The sidebar, the file list and the Explain panel resize by dragging their edge (or with the arrow keys).
 
-Without Sprocket, Difflet is a pull request client and nothing more: reviews by agents, findings and explanations
+Without Sprocket, LeafDiff is a pull request client and nothing more: reviews by agents, findings and explanations
 aren't shown at all.
 
 Not yet: automatic reviews.
@@ -80,7 +83,7 @@ Not yet: automatic reviews.
 To check a connector against the real host from a terminal (the token is read from the environment, never saved):
 
 ```powershell
-$env:DIFFLET_KIND="github"; $env:DIFFLET_ADDRESS="github.example.com"; $env:DIFFLET_TOKEN="<token>"; cargo test --manifest-path src-tauri/Cargo.toml -- --ignored live --nocapture
+$env:LEAFDIFF_KIND="github"; $env:LEAFDIFF_ADDRESS="github.example.com"; $env:LEAFDIFF_TOKEN="<token>"; cargo test --manifest-path src-tauri/Cargo.toml -- --ignored live --nocapture
 ```
 
 ## Developing
@@ -90,7 +93,7 @@ npm install
 npm run tauri dev
 ```
 
-`tauri dev` builds "Difflet Dev", with its own identifier and icon, on port 1440 (Tracket uses 1420 and Sprocket
+`tauri dev` builds "LeafDiff Dev", with its own identifier and icon, on port 1440 (Tracket uses 1420 and Sprocket
 1430). `npm run dev` alone serves the interface in a browser with made-up data (`src/lib/fixtures.ts`), to look at the
 screens without GitHub or Sprocket.
 

@@ -87,7 +87,7 @@ export const useUpdates = create<UpdateState>()(
       },
     }),
     {
-      name: 'difflet-updates',
+      name: 'leafdiff-updates',
       storage: createJSONStorage(() => localStorage),
       version: 1,
       partialize: (s) => ({ auto: s.auto }),

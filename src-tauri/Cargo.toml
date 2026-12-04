@@ -1,5 +1,5 @@
 [package]
-name = "difflet"
+name = "leafdiff"
 version = "0.2.0"
 description = "Review GitHub pull requests with Sprocket's agents"
 license = "MIT"
@@ -7,7 +7,7 @@ edition = "2024"
 rust-version = "1.94"
 
 [lib]
-name = "difflet_lib"
+name = "leafdiff_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

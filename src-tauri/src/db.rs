@@ -1,4 +1,4 @@
-//! What Difflet keeps of its own, in SQLite in its data folder: which local clone holds each repository, a few
+//! What LeafDiff keeps of its own, in SQLite in its data folder: which local clone holds each repository, a few
 //! settings, the question asked about each item of a pull request, and the findings you dismissed. Findings and
 //! questions themselves stay in Sprocket. Migrations are numbered by `user_version`, as in Sprocket.
 

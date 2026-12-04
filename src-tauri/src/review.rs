@@ -1,6 +1,6 @@
 //! Your review: the comments you draft on a pull request, kept here until you send them all at once with Comment,
 //! Request changes or Approve; and what goes at once: replies to review threads, resolving them, and comments on the
-//! pull request as a whole. These are the only writes Difflet makes to a host, and only when you click.
+//! pull request as a whole. These are the only writes LeafDiff makes to a host, and only when you click.
 //!
 //! On GitHub (and Enterprise) a review is one call that holds every comment: all go, or none. GitLab has no such call:
 //! each draft becomes a discussion on its line, then the approval if you approve, then the review's text as a note. A

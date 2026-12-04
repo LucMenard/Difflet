@@ -19,7 +19,7 @@ rewrite('src-tauri/tauri.conf.json', (s) => s.replace(/("version"\s*:\s*")[^"]+(
 rewrite('src-tauri/Cargo.toml', (s) => s.replace(/^version = "[^"]+"/m, `version = "${version}"`))
 
 // The lockfile entry of the app itself, so `cargo build` has nothing to change
-rewrite('src-tauri/Cargo.lock', (s) => s.replace(/(name = "difflet"\r?\nversion = ")[^"]+(")/, `$1${version}$2`))
+rewrite('src-tauri/Cargo.lock', (s) => s.replace(/(name = "leafdiff"\r?\nversion = ")[^"]+(")/, `$1${version}$2`))
 
 // The same for npm
 rewrite('package-lock.json', (s) => {

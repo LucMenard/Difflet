@@ -164,7 +164,7 @@ export function useRuns(id: PrId, enabled: boolean) {
   })
 }
 
-/** The fix going on or waiting on the pull request, kept by Difflet */
+/** The fix going on or waiting on the pull request, kept by LeafDiff */
 export function useFix(id: PrId, enabled: boolean) {
   return useQuery({ queryKey: ['fix', ...prKey(id)], queryFn: () => api.fix(id), enabled })
 }

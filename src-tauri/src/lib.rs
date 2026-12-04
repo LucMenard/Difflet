@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod carry_over;
 mod checkout;
 mod db;
 mod error;
@@ -103,9 +104,14 @@ pub fn run() {
             std::fs::create_dir_all(&dir)?;
             // git never runs a repository's hooks from here: it is told they are in this folder, kept empty
             checkout::set_no_hooks(dir.join("no-hooks"));
-            let db = db::Db::open(&dir.join("difflet.db")).map_err(|e| e.message)?;
+            let path = dir.join("leafdiff.db");
+            // What Difflet kept, the first time LeafDiff starts
+            let carried = carry_over::database(&dir, &path);
+            let db = db::Db::open(&path).map_err(|e| e.message)?;
+            if carried {
+                carry_over::tokens(&db);
+            }
             app.manage(db);
-            forge::forget_legacy_token();
             show_window_when_ready(app);
             Ok(())
         })
