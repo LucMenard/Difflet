@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type Draft, type PrDetail, type Sent, type Verdict } from '@/lib/api'
@@ -86,9 +87,10 @@ function SubmitDialog({
   const needsText = verdict === 'requestChanges' && !summary.trim() && inText === 0
   const blocked = waiting || empty || needsText
 
-  return (
-    <div className="fixed inset-0 top-9 z-40 flex items-start justify-center bg-black/40 px-4 pt-16 pb-4" onMouseDown={(e) => e.target === e.currentTarget && !submit.isPending && close()}>
-      <div role="dialog" aria-modal="true" aria-labelledby="submit-title" className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
+  // In the body, as the window's other dialogs: the pane's entry animation would otherwise hold it in the pane
+  return createPortal(
+    <div className="fade fixed inset-0 top-[var(--chrome)] z-40 flex items-start justify-center bg-scrim px-4 pt-16 pb-4" onMouseDown={(e) => e.target === e.currentTarget && !submit.isPending && close()}>
+      <div role="dialog" aria-modal="true" aria-labelledby="submit-title" className="pop flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-[22px] bg-card shadow-float">
         <div className="flex items-center gap-2 border-b px-4 py-3">
           <h2 id="submit-title" className="text-sm font-semibold">
             Submit review
@@ -130,7 +132,7 @@ function SubmitDialog({
               readOnly={submit.isPending}
               onChange={(e) => setSummary(e.target.value)}
               placeholder="What you think overall"
-              className="resize-y rounded-md border bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
+              className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -138,7 +140,7 @@ function SubmitDialog({
             {drafts.length === 0 ? (
               <p className="text-sm text-muted-foreground">None drafted. Click a line in Files to comment on it.</p>
             ) : (
-              <ul className="overflow-hidden rounded-md border">
+              <ul className="overflow-hidden rounded-[12px] bg-muted">
                 {drafts.map((d) => {
                   const loose = !d.path || outside.includes(d.id)
                   return (
@@ -207,7 +209,8 @@ function SubmitDialog({
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -248,8 +251,8 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   }, [refused, openSubmit])
 
   return (
-    <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 py-3">
-      <h2 id="your-review" className="text-sm font-semibold">
+    <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 py-3.5">
+      <h2 id="your-review" className="pl-1.5 text-[13px] font-semibold">
         Your review
       </h2>
       <span className="text-sm text-muted-foreground">
@@ -276,17 +279,18 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
           )}
         </span>
       )}
-      <div className="ml-auto flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={!open} onClick={() => openSubmit('comment')}>
-          Comment…
+      {/* As on the V3 canvas, the verdicts lead the bar: Approve first */}
+      <div className="order-first flex flex-wrap gap-2 pr-1.5">
+        <Button size="lg" disabled={!open} onClick={() => openSubmit('approve')}>
+          Approve…
         </Button>
         {!gitlab && (
-          <Button size="sm" variant="outline" className="text-[var(--sev-high)]" disabled={!open} onClick={() => openSubmit('requestChanges')}>
+          <Button size="lg" variant="secondary" disabled={!open} onClick={() => openSubmit('requestChanges')}>
             Request changes…
           </Button>
         )}
-        <Button size="sm" disabled={!open} onClick={() => openSubmit('approve')}>
-          Approve…
+        <Button size="lg" variant="secondary" disabled={!open} onClick={() => openSubmit('comment')}>
+          Comment…
         </Button>
       </div>
       {verdict && open && (

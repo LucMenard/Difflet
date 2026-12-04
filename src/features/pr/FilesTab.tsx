@@ -280,7 +280,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
           <ul
             aria-label="Changed files"
             style={{ width: fileW }}
-            className="sticky top-0 max-h-[calc(100cqh-2.5rem)] shrink-0 overflow-y-auto rounded-lg border p-1"
+            className="sticky top-0 max-h-[calc(100cqh-2.5rem)] shrink-0 overflow-y-auto rounded-[14px] bg-muted p-1"
           >
             {list.map((f) => (
               <li key={f.path} {...dragSource(() => fileDrag(f), f.path)} className={cn(dragged === `file:${f.path}` && 'opacity-45')}>
@@ -307,8 +307,8 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
           <Resizer panel="fileW" dir={1} label="Resize file list" quiet />
           <div ref={area} className="flex min-w-0 flex-1 flex-col gap-3 pl-2">
             {diffMode === 'one' && one && (
-              <div className="overflow-hidden rounded-lg border">
-                <div className="flex items-center gap-3 border-b bg-muted/40 px-3 py-1.5">
+              <div className="overflow-hidden rounded-[14px] bg-muted">
+                <div className="flex items-center gap-3 border-b px-3 py-1.5">
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{one.path}</span>
                   <ThreadCount count={openThreads.get(one.path) ?? 0} />
                   {ready && (
@@ -325,8 +325,8 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
               list.map((f) => {
                 const folded = isCollapsed(f)
                 return (
-                  <div key={f.path} id={blockId(f)} className="file-block overflow-hidden rounded-lg border">
-                    <div className={cn('flex items-center gap-3 bg-muted/40 px-2 py-1.5', !folded && 'border-b')}>
+                  <div key={f.path} id={blockId(f)} className="file-block overflow-hidden rounded-[14px] bg-muted">
+                    <div className={cn('flex items-center gap-3 px-2 py-1.5', !folded && 'border-b')}>
                       <Button
                         size="icon-xs"
                         variant="ghost"

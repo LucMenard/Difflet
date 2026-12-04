@@ -219,7 +219,7 @@ function FindingCard({
             placeholder="Why? (optional, kept here)"
             aria-label="Why dismiss it"
             maxLength={280}
-            className="h-7 min-w-0 flex-1 rounded-md border bg-background px-2 text-xs outline-none focus:border-ring"
+            className="h-7 min-w-0 flex-1 rounded-[10px] border border-transparent bg-background px-2 text-xs outline-none focus:border-ring"
           />
           <Button size="xs" type="submit">
             Dismiss
@@ -275,16 +275,24 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
     const behind = reviewedSha && reviewedSha !== pr.headSha
     body = (
       <>
-        <div className="flex flex-wrap items-center gap-1.5 px-4 py-3">
-          {stepsOf(latest).map((job) => (
-            <span key={job.id} title={job.error ?? job.state} className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs">
-              <span className={cn('size-2 rounded-full', job.state === 'running' && 'animate-pulse')} style={{ background: JOB_COLORS[job.state] ?? 'var(--muted-foreground)' }} />
-              {job.stepId.replace(/_/g, ' ')}
-            </span>
-          ))}
-        </div>
+        {/* The run's steps as the V3 canvas lights its stages: a bar each, the running one with a light sweeping it */}
+        <ol aria-label="Workflow steps" className="grid gap-1.5 px-4 py-3" style={{ gridTemplateColumns: `repeat(${Math.max(1, stepsOf(latest).length)}, minmax(0, 1fr))` }}>
+          {stepsOf(latest).map((job) => {
+            const going = job.state === 'running' || job.state === 'preparing'
+            const color = JOB_COLORS[job.state] ?? 'var(--seg)'
+            return (
+              <li key={job.id} title={job.error ?? job.state} className="flex min-w-0 flex-col gap-1.5 text-xs">
+                <span className={cn('h-1 rounded-full', going && 'run-seg')} style={{ backgroundColor: color }} aria-hidden />
+                <span className={cn('truncate', going ? 'font-semibold' : job.state === 'done' ? 'text-foreground' : 'text-muted-foreground')} style={going ? { color } : undefined}>
+                  {job.stepId.replace(/_/g, ' ')}
+                  <span className="sr-only">: {job.state}</span>
+                </span>
+              </li>
+            )
+          })}
+        </ol>
         {latest.approvals.length > 0 && (
-          <p className="mx-4 mb-3 rounded-md border px-3 py-2 text-sm">
+          <p className="mx-4 mb-3 rounded-[12px] bg-card px-3 py-2 text-sm">
             Waiting for you in Sprocket: {latest.approvals[0].summary}{' '}
             <button type="button" className="text-[var(--action)] underline-offset-2 hover:underline" onClick={() => void api.showRun(latest.id)}>
               Open in Sprocket
@@ -292,7 +300,7 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
           </p>
         )}
         {behind && (
-          <p className="mx-4 mb-3 rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+          <p className="mx-4 mb-3 rounded-[12px] bg-card px-3 py-2 text-xs text-muted-foreground">
             Reviewed at {reviewedSha.slice(0, 7)}: the pull request has new commits since.
           </p>
         )}
@@ -332,8 +340,8 @@ export function AgentReview({ state, pr }: { state: PrState; pr: PrDetail }) {
   }
 
   return (
-    <section aria-labelledby="agent-review" className="overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2">
+    <section aria-labelledby="agent-review" className={cn('overflow-hidden rounded-[14px] bg-muted', busy && 'run-edge')}>
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <h2 id="agent-review" className="text-sm font-semibold">
           Agent review
         </h2>

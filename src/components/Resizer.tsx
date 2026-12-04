@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
  * `dir` is 1 when dragging right widens the panel (it sits left of the handle), -1 when it narrows it. `quiet`: no
  * line until pointed at (between two boxes that have their own borders).
  */
-export function Resizer({ panel, dir, label, quiet }: { panel: keyof typeof LIMITS; dir: 1 | -1; label: string; quiet?: boolean }) {
+export function Resizer({ panel, dir, label, quiet, gap }: { panel: keyof typeof LIMITS; dir: 1 | -1; label: string; quiet?: boolean; gap?: boolean }) {
   const width = useLayout((s) => s[panel])
   const setWidth = useLayout((s) => s.setWidth)
   const drag = useRef<{ x: number; w: number } | null>(null)
@@ -31,6 +31,30 @@ export function Resizer({ panel, dir, label, quiet }: { panel: keyof typeof LIMI
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
     e.preventDefault()
     setWidth(panel, width + (e.key === 'ArrowRight' ? 16 : -16) * dir)
+  }
+
+  if (gap) {
+    // Between two floating panels (V3): the gap itself is the handle, a short bar in its middle
+    return (
+      <button
+        type="button"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`${label} (arrow keys)`}
+        aria-valuenow={width}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        title="Drag to resize"
+        onPointerDown={down}
+        onPointerMove={move}
+        onPointerUp={up}
+        onPointerCancel={up}
+        onKeyDown={key}
+        className="group/rz flex w-3.5 shrink-0 cursor-col-resize touch-none items-center justify-center self-stretch outline-none"
+      >
+        <span className="h-11 w-1 rounded-full bg-seg transition-colors group-hover/rz:bg-m2 group-focus-visible/rz:bg-m2 group-active/rz:bg-m2" />
+      </button>
+    )
   }
 
   return (

@@ -65,7 +65,7 @@ export function FixAsk({ offer, item, title, request, onDone }: { offer: FixOffe
   const off = start.isPending ? undefined : offer.off
   return (
     <form
-      className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3 font-sans"
+      className="flex flex-col gap-2 rounded-[12px] bg-card p-3 shadow-[inset_0_0_0_1px_var(--line)] font-sans"
       aria-label="Ask for a fix"
       onSubmit={(e) => {
         e.preventDefault()
@@ -91,7 +91,7 @@ export function FixAsk({ offer, item, title, request, onDone }: { offer: FixOffe
         readOnly={start.isPending}
         placeholder="Anything to add for the agent? (optional)"
         aria-label="Anything to add for the agent"
-        className="resize-y rounded-md border bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
+        className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
       />
       <div className="flex flex-wrap items-center justify-end gap-2">
         {(error ?? off) && (
@@ -128,7 +128,7 @@ const KIND_STYLES: Record<PatchLine, string> = {
 function Patch({ text }: { text: string }) {
   const kinds = patchKinds(text)
   return (
-    <pre aria-label="The change" tabIndex={0} className="max-h-96 overflow-auto rounded-md border bg-background py-2 font-mono text-xs leading-5">
+    <pre aria-label="The change" tabIndex={0} className="max-h-96 overflow-auto rounded-[10px] border border-transparent bg-background py-2 font-mono text-xs leading-5">
       {text.split('\n').map((line, i) => (
         <div key={i} className={cn('min-w-max px-3', KIND_STYLES[kinds[i]])}>
           {line || ' '}
@@ -255,7 +255,7 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
           ))}
         </ol>
         {run.approvals.length > 0 ? (
-          <p className="rounded-md border px-3 py-2 text-sm">
+          <p className="rounded-[12px] bg-card px-3 py-2 text-sm">
             Waiting for you in Sprocket: {run.approvals[0].summary}{' '}
             <button type="button" className="text-[var(--action)] underline-offset-2 hover:underline" onClick={() => void api.showRun(run.id)}>
               Open in Sprocket
@@ -303,7 +303,7 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
               </p>
             )}
             {blocked ? (
-              <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">{blocked}</p>
+              <p className="rounded-[12px] bg-card px-3 py-2 text-xs text-muted-foreground">{blocked}</p>
             ) : (
               <label className="flex flex-col gap-1 text-xs text-muted-foreground">
                 Commit message
@@ -313,14 +313,14 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
                   rows={2}
                   maxLength={2000}
                   readOnly={working}
-                  className="resize-y rounded-md border bg-background px-2.5 py-2 font-sans text-sm text-foreground outline-none focus:border-ring"
+                  className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 font-sans text-sm text-foreground outline-none focus:border-ring"
                 />
               </label>
             )}
           </>
         )}
         {error && (
-          <p role="alert" className="rounded-md border px-3 py-2 text-sm text-[var(--sev-high)]">
+          <p role="alert" className="rounded-[12px] bg-card px-3 py-2 text-sm text-[var(--sev-high)]">
             {messageOf(error)}
           </p>
         )}
@@ -371,8 +371,8 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
   }
 
   return (
-    <section ref={section} id="fix" aria-labelledby="fix-title" className="overflow-hidden rounded-lg border">
-      <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-4 py-2">
+    <section ref={section} id="fix" aria-labelledby="fix-title" className="overflow-hidden rounded-[14px] bg-muted">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <h2 id="fix-title" className="text-sm font-semibold">
           Fix
         </h2>
@@ -408,7 +408,7 @@ export function FixSection({ state, pr }: { state: PrState; pr: PrDetail }) {
   if (fix) return <FixCard key={fix.at} state={state} pr={pr} fix={fix} />
   if (!pushed) return null
   return (
-    <p role="status" className="flex flex-wrap items-center gap-2 rounded-lg border px-4 py-2 text-sm">
+    <p role="status" className="flex flex-wrap items-center gap-2 rounded-[14px] bg-muted px-4 py-2 text-sm">
       <span>
         Pushed <span className="font-mono text-xs">{pushed.sha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pushed.branch}</span>. The pull request has a new commit: review it again
         to check the fix.

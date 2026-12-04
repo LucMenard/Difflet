@@ -26,7 +26,7 @@ export function UpdateNotice() {
   if (!visible) return null
 
   return (
-    <div role="status" className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-muted/40 px-4 py-2 text-sm">
+    <div role="status" className="pop flex shrink-0 flex-wrap items-center gap-3 rounded-[16px] bg-card px-[18px] py-2 text-sm">
       {status.kind === 'available' && (
         <>
           <span>Difflet {status.update.version} is available.</span>

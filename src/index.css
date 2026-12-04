@@ -80,33 +80,108 @@
     --color-overlay-surface: var(--overlay-surface);
     --color-overlay-hover: var(--overlay-hover);
     --color-overlay-error: var(--overlay-error);
+
+    /* The V3 tokens as colours: bg-ground, bg-panel, bg-raise, bg-seg, text-t-w… */
+    --color-ground: var(--ground);
+    --color-panel: var(--panel);
+    --color-raise: var(--raise);
+    --color-hover: var(--hover);
+    --color-seg: var(--seg);
+    --color-line: var(--line);
+    --color-btn: var(--btn);
+    --color-btn-fg: var(--btn-fg);
+    --color-t-w: var(--t-w);
+    --color-t-w-bg: var(--t-w-bg);
+    --color-t-r: var(--t-r);
+    --color-t-f: var(--t-f);
+    --color-t-d: var(--t-d);
+    --color-t-n: var(--t-n);
+    --color-m2: var(--m2);
+    --color-scrim: var(--scrim);
+    --shadow-float: var(--shadow);
+    --font-mono: 'Geist Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+/*
+ * The V3 look (canvas page "V3 · Final UI (A2)"): floating panels on a ground, in a green-tinted grey. The design's
+ * own names first; the shadcn tokens below are made of them, so every component follows.
+ */
+:root {
+    --ground: #EEEFED;
+    --panel: #FFFFFF;
+    --raise: #F3F4F2;
+    --hover: #ECEEEC;
+    --fg: #181C1A;
+    --mfg: #5C6360;
+    --line: rgba(0, 0, 0, 0.06);
+    --seg: #DFE2E0;
+    /* The tones of a state: waiting on you, running, failed, done, nothing yet */
+    --t-w: #96560A;
+    --t-w-bg: rgba(190, 120, 20, 0.09);
+    --t-r: #1D5FD0;
+    --t-f: #B4402A;
+    --t-d: #226E4E;
+    --t-n: #7C8380;
+    --btn: #181C1A;
+    --btn-fg: #FFFFFF;
+    --shadow: 0 18px 40px rgba(30, 40, 35, 0.12);
+    --scrim: rgba(25, 30, 28, 0.28);
+    /* Difflet's three greens: the spinner, a selection, a point */
+    --m1: #A9BDB5;
+    --m2: #3F8169;
+    --m3: #22604D;
+    /* The window's own bar (14px around a 56px bar): dialogs open under it, so the window can still be moved */
+    --chrome: 70px;
+}
+.dark {
+    --ground: #0B0C0C;
+    --panel: #141615;
+    --raise: #1D201F;
+    --hover: #222625;
+    --fg: #F0F2F1;
+    --mfg: #9EA5A2;
+    --line: rgba(255, 255, 255, 0.06);
+    --seg: #2B2F2D;
+    --t-w: #F5C06A;
+    --t-w-bg: rgba(245, 192, 106, 0.11);
+    --t-r: #8AB8FF;
+    --t-f: #F5A08A;
+    --t-d: #8FD4AE;
+    --t-n: #878E8B;
+    --btn: #F0F2F1;
+    --btn-fg: #141615;
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    --scrim: rgba(0, 0, 0, 0.5);
+    --m1: #3D5E54;
+    --m2: #5E9C85;
+    --m3: #8FD4AE;
 }
 
 :root {
-    --background: oklch(1 0 0);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --background: var(--ground);
+    --foreground: var(--fg);
+    --card: var(--panel);
+    --card-foreground: var(--fg);
+    --popover: var(--panel);
+    --popover-foreground: var(--fg);
+    --primary: var(--btn);
+    --primary-foreground: var(--btn-fg);
+    --secondary: var(--raise);
+    --secondary-foreground: var(--fg);
+    --muted: var(--raise);
+    --muted-foreground: var(--mfg);
+    --accent: var(--hover);
+    --accent-foreground: var(--fg);
+    --destructive: var(--t-f);
+    --border: var(--line);
+    --input: var(--seg);
+    --ring: var(--t-r);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
     --chart-4: oklch(0.371 0 0);
     --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
+    --radius: 0.75rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.205 0 0);
@@ -146,7 +221,7 @@
     --chip-active-fg: oklch(48.8% 0.243 264.376);
     --chip-done-bg: color-mix(in oklab, oklch(72.3% 0.219 149.579) 15%, transparent);
     --chip-done-fg: oklch(52.7% 0.154 150.069);
-    --action: oklch(54.6% 0.245 262.881);
+    --action: var(--t-r);
     --close: oklch(57.7% 0.245 27.325);
     --close-fg: #fff;
 
@@ -202,24 +277,6 @@
 }
 
 .dark {
-    --background: oklch(0.215 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.255 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.255 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
-    --secondary: oklch(0.315 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.315 0 0);
-    --muted-foreground: oklch(0.74 0 0);
-    --accent: oklch(0.315 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 12%);
-    --input: oklch(1 0 0 / 18%);
-    --ring: oklch(0.556 0 0);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -237,7 +294,6 @@
     --alert: oklch(70.4% 0.191 22.216);
     --chip-active-fg: oklch(80.9% 0.105 251.813);
     --chip-done-fg: oklch(87.1% 0.15 154.449);
-    --action: oklch(80.9% 0.105 251.813);
     --kind-open-bar: #3a3a3f;
 }
 
@@ -267,14 +323,9 @@
 }
 /* The spinner: the logo's three strokes, the light passing from one to the next */
 :root {
-  --spinner-1: #d8c0ae;
-  --spinner-2: #e8955c;
-  --spinner-3: #e0561a;
-}
-:root.dark {
-  --spinner-1: #7a5e48;
-  --spinner-2: #d08850;
-  --spinner-3: #ffb27a;
+  --spinner-1: var(--m1);
+  --spinner-2: var(--m2);
+  --spinner-3: var(--m3);
 }
 .spinner {
   flex-shrink: 0;
@@ -297,22 +348,6 @@
 .spinner path:nth-child(3) {
   stroke: var(--spinner-3);
   animation-delay: 0.3s;
-}
-/* The same strokes, not moving (the title bar) */
-.spinner-mark path {
-  fill: none;
-  stroke-width: 92;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.spinner-mark path:nth-child(1) {
-  stroke: var(--spinner-1);
-}
-.spinner-mark path:nth-child(2) {
-  stroke: var(--spinner-2);
-}
-.spinner-mark path:nth-child(3) {
-  stroke: var(--spinner-3);
 }
 @keyframes spinner-relay {
   0%,
@@ -344,27 +379,18 @@
 
 /* Severity of a finding, and the state of an agent's step */
 :root {
-  --sev-high: oklch(57.7% 0.245 27.325);
-  --sev-medium: oklch(66.6% 0.179 58.318);
-  --sev-low: oklch(55.4% 0.046 257.417);
-  --ok: oklch(52.7% 0.154 150.069);
-  --add-bg: color-mix(in oklab, oklch(72.3% 0.219 149.579) 14%, transparent);
-  --del-bg: color-mix(in oklab, oklch(63.7% 0.237 25.331) 14%, transparent);
-  --add-fg: oklch(52.7% 0.154 150.069);
-  --del-fg: oklch(57.7% 0.245 27.325);
-  --brand: #d08850;
-  --run: #3b82f6;
-  --sel-bg: rgb(59 130 246 / 0.14);
-}
-:root.dark {
-  --sev-high: oklch(70.4% 0.191 22.216);
-  --sev-medium: oklch(82.8% 0.189 84.429);
-  --sev-low: oklch(70.7% 0.022 261.325);
-  --ok: oklch(87.1% 0.15 154.449);
-  --add-fg: oklch(87.1% 0.15 154.449);
-  --del-fg: oklch(70.4% 0.191 22.216);
-  --run: #7db4ff;
-  --sel-bg: rgb(125 180 255 / 0.18);
+  --sev-high: var(--t-f);
+  --sev-medium: var(--t-w);
+  --sev-low: var(--t-n);
+  --ok: var(--t-d);
+  --add-bg: color-mix(in srgb, var(--t-d) 13%, transparent);
+  --del-bg: color-mix(in srgb, var(--t-f) 12%, transparent);
+  --add-fg: var(--t-d);
+  --del-fg: var(--t-f);
+  --brand: var(--m2);
+  --run: var(--t-r);
+  /* Blue, not green: a selected line must not read as an added one */
+  --sel-bg: color-mix(in srgb, var(--t-r) 16%, transparent);
 }
 
 /* An agent's answer, rendered from Markdown and sanitized */
@@ -461,4 +487,79 @@
 .answer li > input[type='checkbox'] {
   margin-right: 0.4em;
   vertical-align: -0.1em;
+}
+
+/* V3: how things move. Panels slide and fold; a run in progress breathes. All of it stops for reduced motion */
+.pane {
+  transition:
+    flex-basis 0.45s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.3s ease,
+    transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes v3-enter {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+.enter {
+  animation: v3-enter 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes v3-pop {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.pop {
+  animation: v3-pop 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+@keyframes v3-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.fade {
+  animation: v3-fade 0.25s ease backwards;
+}
+/* A running stage: a light sweeps along its bar */
+.run-seg {
+  background-image: linear-gradient(90deg, transparent 0, rgba(255, 255, 255, 0.6) 50%, transparent 100%);
+  background-size: 60% 100%;
+  background-repeat: no-repeat;
+  animation: v3-sweep 1.5s ease-in-out infinite;
+}
+@keyframes v3-sweep {
+  from { background-position: -150% 0; }
+  to { background-position: 250% 0; }
+}
+/* A run going: a light runs along the bottom edge of its card */
+.run-edge {
+  position: relative;
+  overflow: hidden;
+}
+.run-edge::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--t-r), transparent);
+  background-size: 45% 100%;
+  background-repeat: no-repeat;
+  animation: v3-sweep 1.8s linear infinite;
+  pointer-events: none;
+}
+/* The logo's leaf sways, faster while agents are at work */
+@keyframes df-sway {
+  0%, 100% { transform: rotate(-6deg); }
+  50% { transform: rotate(5deg); }
+}
+.df-leaf {
+  transform-box: view-box;
+  transform-origin: 12px 52px;
+  animation: df-sway 5s ease-in-out infinite;
+}
+.df-leaf.busy {
+  animation-duration: 3s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pane { transition: none; }
+  .enter, .pop, .fade, .run-seg, .run-edge::before, .df-leaf { animation: none !important; }
 }

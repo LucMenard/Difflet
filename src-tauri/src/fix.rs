@@ -513,6 +513,7 @@ mod tests {
             reviewers: vec![],
             checks: None,
             threads: vec![],
+            conversation: vec![],
             warnings: vec![],
         };
         assert!(pushable(&detail("OPEN", false, "feature/pin")).is_ok());

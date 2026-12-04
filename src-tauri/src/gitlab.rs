@@ -7,7 +7,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::error::{AppError, Result};
-use crate::forge::{Api, Kind, Label, Listed, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines, label_color};
+use crate::forge::{Api, Kind, Label, Listed, Note, NoteKind, REPOS_AT_ONCE, PrDetail, PrFile, PrSummary, Reviewer, Thread, ThreadComment, User, check_repo, count_lines, label_color};
 use crate::db::Side;
 use crate::review::LineComment;
 
@@ -226,6 +226,7 @@ fn threads_of(discussions: &[Value], head_sha: &str) -> Vec<Thread> {
                 original_line: None,
                 start_line: position["line_range"]["start"]["new_line"].as_u64().filter(|start| Some(*start) != line),
                 resolved: !resolvable.is_empty() && resolvable.iter().all(|n| n["resolved"].as_bool().unwrap_or(false)),
+                can_resolve: !resolvable.is_empty(),
                 // Left on an older version of the merge request: GitLab keeps the line it was on then
                 outdated: position["head_sha"].as_str().is_some_and(|sha| !sha.eq_ignore_ascii_case(head_sha)),
                 diff_hunk: None,
@@ -242,6 +243,35 @@ fn threads_of(discussions: &[Value], head_sha: &str) -> Vec<Thread> {
             })
         })
         .collect()
+}
+
+/// The merge request's conversation: the notes not on a line, people's as comments and GitLab's own (commits added,
+/// approved, merged) as events, oldest first. An event says its first line only: GitLab lists the commits under it.
+fn conversation_of(discussions: &[Value], web_url: &str) -> Vec<Note> {
+    let mut notes: Vec<Note> = discussions
+        .iter()
+        // A discussion on a line is a thread, its replies too
+        .filter(|d| d["notes"][0]["position"].is_null())
+        .flat_map(|d| d["notes"].as_array().into_iter().flatten())
+        .map(|n| {
+            let system = n["system"].as_bool().unwrap_or(false);
+            let author = n["author"]["username"].as_str().map(str::to_string);
+            let body = text(&n["body"]);
+            Note {
+                id: n["id"].to_string(),
+                kind: if system { NoteKind::Event } else { NoteKind::Comment },
+                bot: n["author"]["bot"].as_bool().unwrap_or(false) || author.as_deref().is_some_and(|a| a.contains("_bot")),
+                author,
+                body: if system { body.lines().next().unwrap_or_default().trim().to_string() } else { body },
+                state: None,
+                created_at: text(&n["created_at"]),
+                url: (!system).then(|| format!("{web_url}#note_{}", n["id"])),
+            }
+        })
+        .collect();
+    // The dates are ISO 8601 in UTC: they sort as text
+    notes.sort_by(|a, b| a.created_at.cmp(&b.created_at));
+    notes
 }
 
 fn detail_from(connector: &str, repo: &str, mr: &Value, discussions: &[Value], approved_by: &[String], warnings: Vec<String>) -> Result<PrDetail> {
@@ -267,7 +297,7 @@ fn detail_from(connector: &str, repo: &str, mr: &Value, discussions: &[Value], a
         number: mr["iid"].as_u64().unwrap_or_default(),
         title: text(&mr["title"]),
         body: text(&mr["description"]),
-        url: web_url,
+        url: web_url.clone(),
         state: match mr["state"].as_str() {
             Some("opened") => "OPEN",
             Some("merged") => "MERGED",
@@ -291,6 +321,7 @@ fn detail_from(connector: &str, repo: &str, mr: &Value, discussions: &[Value], a
         reviewers,
         checks: checks_of(mr["head_pipeline"]["status"].as_str()),
         threads,
+        conversation: conversation_of(discussions, &web_url),
         warnings,
     })
 }
@@ -375,6 +406,12 @@ pub async fn note(api: &Api<'_>, repo: &str, number: u64, text: &str) -> Result<
 pub async fn approve(api: &Api<'_>, repo: &str, number: u64, head_sha: &str) -> Result<()> {
     let url = format!("{}/projects/{}/merge_requests/{number}/approve", api.connector.api(), project(repo));
     api.send(Method::POST, &url, Some(&json!({ "sha": head_sha }))).await.map(drop)
+}
+
+/// Resolves a discussion, or opens it again
+pub async fn resolve(api: &Api<'_>, repo: &str, number: u64, discussion: &str, resolved: bool) -> Result<()> {
+    let url = format!("{}/projects/{}/merge_requests/{number}/discussions/{discussion}", api.connector.api(), project(repo));
+    api.send(Method::PUT, &url, Some(&json!({ "resolved": resolved }))).await.map(drop)
 }
 
 /// Answers a discussion
@@ -467,8 +504,8 @@ mod tests {
                   "author": { "username": "bo" }, "created_at": "t", "position": { "new_path": "values.yaml", "old_path": "values.yaml", "new_line": 12, "old_line": null, "head_sha": "b".repeat(40) } },
                 { "id": 102, "system": false, "resolvable": true, "resolved": false, "body": "Agreed", "author": { "username": "ana" }, "created_at": "t" }
             ] }),
-            json!({ "id": "d2", "notes": [ { "id": 103, "system": true, "body": "added 1 commit" } ] }),
-            json!({ "id": "d3", "notes": [ { "id": 104, "system": false, "body": "LGTM overall", "author": { "username": "bo" } } ] }),
+            json!({ "id": "d2", "notes": [ { "id": 103, "system": true, "body": "added 1 commit\n\n* abc - Pin it", "author": { "username": "ana" }, "created_at": "2026-01-01T00:00:00Z" } ] }),
+            json!({ "id": "d3", "notes": [ { "id": 104, "system": false, "body": "LGTM overall", "author": { "username": "bo" }, "created_at": "2026-01-02T00:00:00Z" } ] }),
             json!({ "id": "d4", "notes": [ { "id": 105, "system": false, "resolvable": true, "resolved": true, "body": "old",
                 "position": { "new_path": "a.rs", "old_path": "a.rs", "new_line": null, "old_line": 4, "head_sha": "c".repeat(40) } } ] })
         ];
@@ -488,6 +525,12 @@ mod tests {
         assert_eq!((pr.threads[1].line, pr.threads[1].side), (Some(4), Side::Old));
         assert_eq!(pr.threads[0].side, Side::New);
         assert!(!pr.threads[0].outdated);
+        assert!(pr.threads[0].can_resolve);
+        // The notes not on a line, oldest first: GitLab's as events, on their first line
+        let said: Vec<(NoteKind, &str)> = pr.conversation.iter().map(|n| (n.kind, n.body.as_str())).collect();
+        assert_eq!(said, vec![(NoteKind::Event, "added 1 commit"), (NoteKind::Comment, "LGTM overall")]);
+        assert_eq!(pr.conversation[1].url.as_deref(), Some("https://gitlab.acme.net/team/charts/-/merge_requests/12#note_104"));
+        assert_eq!(pr.conversation[0].url, None);
     }
 
     #[test]

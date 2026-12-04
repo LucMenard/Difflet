@@ -4,6 +4,8 @@
 import { create } from 'zustand'
 
 export type DiffMode = 'one' | 'all'
+/** What Reviews shows when no pull request is open: the board of lanes, or the list at full width */
+export type ClosedView = 'board' | 'list'
 
 interface Layout {
   side: boolean
@@ -13,6 +15,7 @@ interface Layout {
   diffMode: DiffMode
   /** Whether a pull request's description is unfolded in the Overview */
   description: boolean
+  closedView: ClosedView
 }
 
 /** The widths a panel can take, in pixels */
@@ -22,7 +25,7 @@ export const LIMITS = {
   fileW: [180, 480],
 } as const
 
-const DEFAULTS: Layout = { side: true, sideW: 384, exW: 460, fileW: 260, diffMode: 'one', description: true }
+const DEFAULTS: Layout = { side: true, sideW: 384, exW: 460, fileW: 260, diffMode: 'one', description: true, closedView: 'board' }
 const KEY = 'difflet-layout'
 
 function clamp(key: keyof typeof LIMITS, value: unknown): number {
@@ -42,6 +45,7 @@ function load(): Layout {
         fileW: clamp('fileW', s.fileW),
         diffMode: s.diffMode === 'all' ? 'all' : 'one',
         description: typeof s.description === 'boolean' ? s.description : DEFAULTS.description,
+        closedView: s.closedView === 'list' ? 'list' : 'board',
       }
     }
   } catch {
@@ -64,13 +68,14 @@ interface LayoutState extends Layout {
   setWidth: (key: keyof typeof LIMITS, value: number, keep?: boolean) => void
   setDiffMode: (mode: DiffMode) => void
   toggleDescription: () => void
+  setClosedView: (view: ClosedView) => void
 }
 
 export const useLayout = create<LayoutState>((set, get) => {
   const change = (patch: Partial<Layout>) => {
     set(patch)
-    const { side, sideW, exW, fileW, diffMode, description } = get()
-    save({ side, sideW, exW, fileW, diffMode, description })
+    const { side, sideW, exW, fileW, diffMode, description, closedView } = get()
+    save({ side, sideW, exW, fileW, diffMode, description, closedView })
   }
   return {
     ...load(),
@@ -78,5 +83,6 @@ export const useLayout = create<LayoutState>((set, get) => {
     setWidth: (key, value, keep = true) => (keep ? change({ [key]: clamp(key, value) }) : set({ [key]: clamp(key, value) })),
     setDiffMode: (diffMode) => change({ diffMode }),
     toggleDescription: () => change({ description: !get().description }),
+    setClosedView: (closedView) => change({ closedView }),
   }
 })

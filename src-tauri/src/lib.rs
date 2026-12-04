@@ -63,6 +63,8 @@ pub fn run() {
             review::draft_remove,
             review::review_submit,
             review::thread_reply,
+            review::thread_resolve,
+            review::pr_comment,
             checkout::repos_list,
             checkout::repo_link,
             checkout::repo_unlink,
