@@ -462,6 +462,41 @@ pub async fn sprocket_cancel_question(http: tauri::State<'_, SprocketHttp>, id: 
     send(&http, &connection()?, Method::POST, &format!("/v1/questions/{id}/cancel"), None).await
 }
 
+/// What agents on pull requests wait for a decision on, and what is held for undo: Sprocket's pending approvals that
+/// belong to a pull request's run, oldest first.
+#[tauri::command]
+pub async fn sprocket_approvals(http: tauri::State<'_, SprocketHttp>) -> Result<Value> {
+    let all = send(&http, &connection()?, Method::GET, "/v1/approvals", None).await?;
+    let mine: Vec<Value> = all["approvals"].as_array().cloned().unwrap_or_default().into_iter().filter(|a| a["prKey"].is_string()).collect();
+    Ok(Value::Array(mine))
+}
+
+/// Allows or denies what an agent asked. Always `once`: Sprocket never remembers an answer on a pull request, which is
+/// someone else's code. With `undo_seconds` the decision is held that long, and `sprocket_undo_approval` takes it back.
+#[tauri::command]
+pub async fn sprocket_decide_approval(
+    http: tauri::State<'_, SprocketHttp>,
+    id: String,
+    allow: bool,
+    by: String,
+    undo_seconds: Option<u32>,
+) -> Result<Value> {
+    valid_id(&id, "approval")?;
+    let mut body = json!({ "decision": if allow { "approve" } else { "reject" }, "by": format!("{SENDER}: {by}"), "scope": "once" });
+    if let Some(seconds) = undo_seconds {
+        body["undoSeconds"] = json!(seconds.clamp(1, 30));
+    }
+    send(&http, &connection()?, Method::POST, &format!("/v1/approvals/{id}"), Some(body)).await
+}
+
+/// Takes back a decision still held.
+#[tauri::command]
+pub async fn sprocket_undo_approval(http: tauri::State<'_, SprocketHttp>, id: String, by: String) -> Result<Value> {
+    valid_id(&id, "approval")?;
+    let path = format!("/v1/approvals/{id}/undo?by={}", query_value(&format!("{SENDER}: {by}"))?);
+    send(&http, &connection()?, Method::POST, &path, None).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
