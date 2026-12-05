@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type PendingApproval } from '@/lib/api'
+import { api, type PendingApproval, type PrId } from '@/lib/api'
 import { prFromKey, titleOf, waiting, whatItRuns } from '@/lib/approvals'
 import { useApprovals, useConnectors, useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -10,7 +10,8 @@ import { cn } from '@/lib/utils'
 /** A decision is held this long before it reaches the agent, so a slip of the finger can be taken back */
 const UNDO_SECONDS = 8
 
-function Card({ a, onOpen }: { a: PendingApproval; onOpen: (a: PendingApproval) => void }) {
+/** One agent's ask. `onOpen` makes its pull request a link; without it (on the pull request itself) there is none. */
+export function RequestCard({ a, onOpen }: { a: PendingApproval; onOpen?: (a: PendingApproval) => void }) {
   const queryClient = useQueryClient()
   const connectors = useConnectors().data ?? []
   const pr = prFromKey(a.prKey, connectors)
@@ -34,14 +35,18 @@ function Card({ a, onOpen }: { a: PendingApproval; onOpen: (a: PendingApproval) 
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="text-[13px] font-semibold">{titleOf(a)}</span>
-          <button
-            type="button"
-            disabled={!pr}
-            onClick={() => onOpen(a)}
-            className="self-start font-mono text-xs text-[var(--t-r)] underline underline-offset-[3px] disabled:no-underline"
-          >
-            {a.prKey} · run #{a.runNumber}
-          </button>
+          {onOpen ? (
+            <button
+              type="button"
+              disabled={!pr}
+              onClick={() => onOpen(a)}
+              className="self-start font-mono text-xs text-[var(--t-r)] underline underline-offset-[3px] disabled:no-underline"
+            >
+              {a.prKey} · run #{a.runNumber}
+            </button>
+          ) : (
+            <span className="font-mono text-xs text-muted-foreground">Sprocket run #{a.runNumber}</span>
+          )}
           <span className="break-words rounded-lg bg-foreground/[0.07] px-2.5 py-1.5 font-mono text-xs [overflow-wrap:anywhere]">{whatItRuns(a)}</span>
           <span className="text-xs text-muted-foreground">{a.workflowName}: nothing runs until you answer. On a pull request, an answer is never remembered.</span>
         </div>
@@ -82,6 +87,26 @@ function Card({ a, onOpen }: { a: PendingApproval; onOpen: (a: PendingApproval) 
       )}
       {error && <span role="alert" className="pl-[38px] text-xs text-t-f">{error.message}</span>}
     </li>
+  )
+}
+
+/** What agents wait on you for on this pull request, at the top of its Overview: the run is paused until you answer. */
+export function PrRequests({ id }: { id: PrId }) {
+  const connectors = useConnectors().data ?? []
+  const mine = (useApprovals().data ?? []).filter((a) => {
+    const pr = prFromKey(a.prKey, connectors)
+    return pr && pr.connector === id.connector && pr.number === id.number && pr.repo.toLowerCase() === id.repo.toLowerCase()
+  })
+  if (mine.length === 0) return null
+  return (
+    <section aria-label="Agent requests" className="flex flex-col gap-2">
+      <h2 className="text-[13px] font-semibold">{waiting(mine).length > 0 ? 'An agent is paused until you answer' : 'Answered'}</h2>
+      <ul className="flex flex-col gap-2.5">
+        {mine.map((a) => (
+          <RequestCard key={a.id} a={a} />
+        ))}
+      </ul>
+    </section>
   )
 }
 
@@ -149,7 +174,7 @@ export function Requests() {
             ) : (
               <ul className="flex flex-col gap-2.5">
                 {approvals.map((a) => (
-                  <Card key={a.id} a={a} onOpen={openPr} />
+                  <RequestCard key={a.id} a={a} onOpen={openPr} />
                 ))}
               </ul>
             )}
