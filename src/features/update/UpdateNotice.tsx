@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { canUpdate, useUpdates } from './updateStore'
 
 /**
- * A band under the title bar when a new version is on GitHub. Unless turned off in Settings, Difflet checks once a
+ * A band under the title bar when a new version is on GitHub. Unless turned off in Settings, LeafDiff checks once a
  * few seconds after it starts; Settings › Updates checks on demand. Nothing is installed without a click.
  */
 export function UpdateNotice() {
@@ -29,7 +29,7 @@ export function UpdateNotice() {
     <div role="status" className="pop flex shrink-0 flex-wrap items-center gap-3 rounded-[16px] bg-card px-[18px] py-2 text-sm">
       {status.kind === 'available' && (
         <>
-          <span>Difflet {status.update.version} is available.</span>
+          <span>LeafDiff {status.update.version} is available.</span>
           <Button size="sm" className="ml-auto" onClick={() => void install()}>
             Install and restart
           </Button>

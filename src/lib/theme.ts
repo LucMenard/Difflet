@@ -5,7 +5,7 @@ import { inTauri } from './api'
 
 export type ThemePreference = 'system' | 'light' | 'dark'
 
-const KEY = 'difflet-theme'
+const KEY = 'leafdiff-theme'
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
 const listeners = new Set<() => void>()
 

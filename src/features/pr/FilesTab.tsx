@@ -50,7 +50,7 @@ function ThreadCount({ count }: { count: number }) {
 
 function ViewedBox({ viewed, onChange, label }: { viewed: boolean; onChange: (viewed: boolean) => void; label: string }) {
   return (
-    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="Kept in Difflet: it doesn't change the host's own Viewed boxes">
+    <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-muted-foreground" title="Kept in LeafDiff: it doesn't change the host's own Viewed boxes">
       <input type="checkbox" checked={viewed} onChange={(e) => onChange(e.target.checked)} aria-label={label} />
       Viewed
     </label>
@@ -169,7 +169,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
         : []),
       isViewed(f)
         ? { id: 'viewed', group: 'Files', name: 'Mark as not viewed', help: 'Its diff unfolds again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: false }) }
-        : { id: 'viewed', group: 'Files', name: 'Mark as viewed', help: 'Kept in Difflet; a file that changes is to view again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: true }) },
+        : { id: 'viewed', group: 'Files', name: 'Mark as viewed', help: 'Kept in LeafDiff; a file that changes is to view again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: true }) },
     ],
   })
 

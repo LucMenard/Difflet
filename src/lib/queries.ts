@@ -33,6 +33,12 @@ export function useSprocketReady(): boolean {
   return sprocketSeenAt > 0 && session.dataUpdatedAt - sprocketSeenAt < SPROCKET_GRACE
 }
 
+/** What agents on pull requests wait on you for, read every few seconds while Sprocket answers */
+export function useApprovals() {
+  const ready = useSprocketReady()
+  return useQuery({ queryKey: ['approvals'], queryFn: api.approvals, enabled: ready, refetchInterval: 2_500, retry: false })
+}
+
 export function useViewed(id: PrId) {
   return useQuery({ queryKey: ['viewed', ...prKey(id)], queryFn: () => api.viewedFiles(id) })
 }
@@ -164,7 +170,7 @@ export function useRuns(id: PrId, enabled: boolean) {
   })
 }
 
-/** The fix going on or waiting on the pull request, kept by Difflet */
+/** The fix going on or waiting on the pull request, kept by LeafDiff */
 export function useFix(id: PrId, enabled: boolean) {
   return useQuery({ queryKey: ['fix', ...prKey(id)], queryFn: () => api.fix(id), enabled })
 }

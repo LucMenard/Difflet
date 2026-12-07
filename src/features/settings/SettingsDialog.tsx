@@ -401,7 +401,7 @@ function Reviews() {
         </select>
         <p className="text-xs text-muted-foreground">
           What Fix starts on a finding or a thread: a workflow of Sprocket that is both offered on pull requests and runs what you ask. Its agent changes the checkout only. You read
-          the change in Difflet, and Difflet pushes it when you say so. Without such a workflow, there is no Fix.
+          the change in LeafDiff, and LeafDiff pushes it when you say so. Without such a workflow, there is no Fix.
         </p>
       </div>
       <form
@@ -469,7 +469,7 @@ function Appearance() {
   const setDiffMode = useLayout((s) => s.setDiffMode)
   return (
     <div className="flex flex-col gap-2.5">
-      <p className="text-[13px] leading-[1.55] text-muted-foreground">How Difflet looks and opens on this computer.</p>
+      <p className="text-[13px] leading-[1.55] text-muted-foreground">How LeafDiff looks and opens on this computer.</p>
       <Row label="Theme" hint="Dark, light, or as Windows is set">
         <Choice<ThemePreference>
           label="Theme"

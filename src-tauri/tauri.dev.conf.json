@@ -1,10 +1,10 @@
 {
-  "productName": "Difflet Dev",
-  "identifier": "com.difflet.app.dev",
+  "productName": "LeafDiff Dev",
+  "identifier": "com.leafdiff.app.dev",
   "app": {
     "windows": [
       {
-        "title": "Difflet Dev",
+        "title": "LeafDiff Dev",
         "width": 1280,
         "height": 800,
         "resizable": true,

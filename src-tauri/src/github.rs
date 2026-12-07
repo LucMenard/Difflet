@@ -1,4 +1,4 @@
-//! GitHub and GitHub Enterprise: how Difflet reads pull requests there.
+//! GitHub and GitHub Enterprise: how LeafDiff reads pull requests there.
 //!
 //! REST serves the lists and the files (with their ETag, so polling costs little against the rate limit), GraphQL the
 //! pull request itself (REST doesn't say whether a review thread is resolved) and the checks of the pull requests listed. The same calls work on github.com,
@@ -304,7 +304,7 @@ async fn states_of_batch(api: &Api<'_>, batch: &[(String, u64)], reviews: bool) 
     if data.is_null() {
         let unknown_field = errors.iter().any(|e| e.contains("doesn't exist on type") || e.contains("undefinedField"));
         return Err(error(if unknown_field {
-            "This GitHub Enterprise server doesn't give checks to Difflet".to_string()
+            "This GitHub Enterprise server doesn't give checks to LeafDiff".to_string()
         } else if errors.is_empty() {
             "GitHub didn't give the checks".to_string()
         } else {
@@ -620,7 +620,7 @@ pub async fn detail(api: &Api<'_>, repo: &str, number: u64) -> Result<PrDetail> 
         return detail_from(&api.connector.id, repo, &data, errors);
     }
     let (data, mut more) = graphql(api, PR_QUERY_PLAIN, vars).await?;
-    more.push("This GitHub Enterprise server doesn't give reviewers or checks to Difflet".into());
+    more.push("This GitHub Enterprise server doesn't give reviewers or checks to LeafDiff".into());
     detail_from(&api.connector.id, repo, &data, more)
 }
 

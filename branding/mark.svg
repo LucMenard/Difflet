@@ -1,8 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" rx="224" fill="#191919"/>
-  <g fill="none" stroke-width="92" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 -8)">
-    <path d="M300 270 L512 520" stroke="#7A5E48"/>
-    <path d="M724 270 L512 520" stroke="#D08850"/>
-    <path d="M512 520 L512 770" stroke="#FFB27A"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 64 64" role="img" aria-labelledby="t">
+  <title id="t">LeafDiff</title>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="15" fill="#16594A"/>
+  <path d="M16 48 C16 28 28 16 49 15 Z" fill="#FF9B7F"/>
+  <path d="M16 48 L49 15 C48 36 36 48 16 48 Z" fill="#7FE3AB"/>
+  <path d="M11.5 52.5 L44 20" stroke="#16594A" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M21.5 26.5 H29.5" stroke="#16594A" stroke-width="3" stroke-linecap="round"/>
+  <path d="M34.5 38.5 H42.5 M38.5 34.5 V42.5" stroke="#16594A" stroke-width="3" stroke-linecap="round"/>
 </svg>

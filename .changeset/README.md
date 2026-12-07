@@ -1,7 +1,7 @@
 # Changesets
 
 Every change a user can notice (a feature or a fix) comes with a changeset: a small file here that says what changed,
-in a sentence a user of Difflet would understand. The release page is built from these files.
+in a sentence a user of LeafDiff would understand. The release page is built from these files.
 
 ```bash
 npm run changeset

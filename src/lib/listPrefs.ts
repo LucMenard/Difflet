@@ -14,7 +14,7 @@ interface Prefs {
   folded: string[]
 }
 
-const KEY = 'difflet-list'
+const KEY = 'leafdiff-list'
 const DEFAULTS: Prefs = { tab: 'review', filters: NO_FILTERS, order: 'updated', panel: false, folded: [] }
 
 /** The most repositories remembered as folded: the latest ones folded are the ones kept */

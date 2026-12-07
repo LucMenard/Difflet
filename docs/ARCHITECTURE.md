@@ -1,10 +1,10 @@
-# Difflet: architecture
+# LeafDiff: architecture
 
 The app helps you review GitHub pull requests. It is the second companion to
-[Sprocket](../../sprocket), next to [Tracket](../../tracket). Tracket is the Jira client, and Difflet is the
+[Sprocket](../../sprocket), next to [Tracket](../../tracket). Tracket is the Jira client, and LeafDiff is the
 pull request client. Sprocket runs the agents for both.
 
-From Difflet you can:
+From LeafDiff you can:
 
 - read a pull request: its files, its diff, its checks and the comments people left;
 - have Sprocket's agents **review** it, and see their findings on the lines they point to;
@@ -40,8 +40,8 @@ made-up data.
 | --- | --- |
 | Shell | Tauri 2 (Rust) + React 19 + TypeScript, the same stack as Tracket and Sprocket (Vite, Tailwind, shadcn, Zustand, TanStack Query). |
 | Code hosts | Connectors (2026-12-01, [ADR 0002](adr/0002-connectors-for-several-hosts.md)): GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, several at once, each with its own token in Credential Manager. Only the Rust side reads them. |
-| Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. Difflet has no agent runtime of its own. |
-| GitHub writes | Only Difflet writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. Fix keeps to it (2026-12-02): its agent changes files, and Difflet pushes. |
+| Agents | All agent work goes through Sprocket's loopback API, as Tracket's does. LeafDiff has no agent runtime of its own. |
+| GitHub writes | Only LeafDiff writes to GitHub, and only when you click. Agents in the first slice get no MCP servers, and any shell command beyond reading git waits for your approval in Sprocket. Fix keeps to it (2026-12-02): its agent changes files, and LeafDiff pushes. |
 | First slice | The PR list, the review pane, **Review** (a Sprocket workflow on the PR) and **Explain** (a quick question). |
 | Sprocket changes | Three staged pull requests on Sprocket (see [Changes to Sprocket](#changes-to-sprocket)). |
 | Platform | Windows only, like the other two apps. |
@@ -61,13 +61,13 @@ made-up data.
 - **Question**: one quick read-only exchange with an agent about an item, a line, a file or the whole PR. It is not a
   run: no steps, no approvals. You can ask follow-ups, which continue the same agent session.
 - **Checkout**: the local folder where agents read the PR's code: a git worktree of the repository at the PR's head.
-- **Your review**: the comments you chose to post, kept as drafts in Difflet until you submit them all at once with
+- **Your review**: the comments you chose to post, kept as drafts in LeafDiff until you submit them all at once with
   Approve, Request changes or Comment.
 
 ## Components
 
 ```
- ┌─────────────────────── Difflet (new) ───────────────────────┐
+ ┌─────────────────────── LeafDiff (new) ──────────────────────┐
  │ React UI ──invoke──> Rust                                   │
  │                       ├─ GitHub client (PAT in keychain) ───┼──> api.github.com
  │                       ├─ checkouts (git worktree)           │
@@ -81,7 +81,7 @@ made-up data.
  └───────────────────────────────────────────────────────────────────┘
 ```
 
-Tracket and Difflet don't talk to each other in the first slice. A PR links to a Jira ticket by the key in its
+Tracket and LeafDiff don't talk to each other in the first slice. A PR links to a Jira ticket by the key in its
 branch or title, and "Open in Tracket" comes later.
 
 ### Rust side (`src-tauri`)
@@ -91,7 +91,7 @@ closed and neither token reaches the WebView.
 
 - **GitHub client** (`reqwest`). It uses REST for PRs, files, diffs, checks and reviews, and GraphQL for review
   threads (REST doesn't say whether a thread is resolved).
-  - The token is a fine-grained PAT, kept under `com.difflet.app` / `github`. It needs *Pull requests: read and
+  - The token is a fine-grained PAT, kept under `com.leafdiff.app` / `connector:<id>`. It needs *Pull requests: read and
     write*, *Contents: read* and *Metadata: read*, on the repositories you choose. For checks, GitHub's docs disagree
     on whether a fine-grained token can read the Checks API. If it can't, the app reads the head commit's
     `statusCheckRollup` over GraphQL, with *Commit statuses: read*. We settle this on the first real call.
@@ -185,7 +185,7 @@ The screens follow the canvas:
 
    Where it departs from the canvas, on purpose: *Publish* adds a finding to your review instead of posting it at
    once; the dialog lists only comments you drafted, never findings you didn't open; the summary starts empty (no
-   agent drafts one); *Viewed* is kept in Difflet (GitLab has no API for it), by a mark of the file's diff, so a file
+   agent drafts one); *Viewed* is kept in LeafDiff (GitLab has no API for it), by a mark of the file's diff, so a file
    that changes is to view again.
 3. **The question panel**: it opens on the side when you explain something. It shows the item, the answer as it
    comes, and a box for follow-ups. Questions stay attached to their item. A question about lines of the diff is
@@ -195,7 +195,7 @@ The screens follow the canvas:
 5. **The command palette** (Ctrl K): the pull requests of the lists, and actions on the open one (review workflows,
    explain, submit, tabs, open in the browser).
 6. **Drag and drop**: dragging a PR's row, or the grip of a finding or a thread, or a file's row, shows the canvas's
-   overlay of targets (`features/drag`). It keeps only the targets Difflet can do:
+   overlay of targets (`features/drag`). It keeps only the targets LeafDiff can do:
 
    | Dragged | Targets | Later |
    | --- | --- | --- |
@@ -226,10 +226,10 @@ The screens follow the canvas:
 ### Review
 
 1. You click *Review with Sprocket*, or drop the PR on a workflow.
-2. Difflet makes or updates the checkout.
+2. LeafDiff makes or updates the checkout.
 3. It starts the run: `POST /v1/runs` with the workflow, the PR as subject (`pullRequest: {repo, number, title, url,
    headSha, baseRef}`), the checkout folder, and `startedBy` as `Difflet: <your name>` (Sprocket shows "Started
-   from Difflet" for it).
+   from Difflet" for it: the prefix is the app's old name until Sprocket knows LeafDiff).
 4. While a review runs and its PR is open, it polls `GET /v1/runs?pr=owner%2Frepo%23412` every few seconds, and
    `GET /v1/runs/{id}/findings` when its `findingCount` changes (lists of runs carry only the count).
 5. Findings show in the pane and in the diff. A finding whose line is no longer in the diff (the PR moved on) is shown
@@ -251,7 +251,7 @@ What keeps the reviewers from writing to the PR:
 
 1. You click *Explain* on an item, a diff line or a file, or drop it on *Explain it*, and you can add your own
    question ("why is this a problem here?").
-2. Difflet makes sure the checkout exists, then calls `POST /v1/questions` with:
+2. LeafDiff makes sure the checkout exists, then calls `POST /v1/questions` with:
    - the context it builds: the item, its diff hunk, the file path and line, the PR's title and description;
    - your question, or by default "Explain what this is about, why it matters here, and how it could be fixed";
    - the folder, and the PR as subject.
@@ -264,12 +264,12 @@ An explanation never changes a file. Sprocket runs it with read-only tools whate
 ### Fix
 
 Built on 2026-12-02. The canvas has Builder push a commit to the PR's branch by itself; here the agent changes files
-and you push, so that only Difflet writes to the host, and only on a click.
+and you push, so that only LeafDiff writes to the host, and only on a click.
 
 1. *Fix* on a finding or a thread (or its grip dropped on *Ask an agent to fix it*) opens a form: what you may add
    for the agent, and *Start the fix*. A fix costs money and changes the checkout, so nothing starts by the click on
    *Fix* alone.
-2. Difflet's Rust side (`fix.rs`) refuses unless: no fix is kept for this PR, Sprocket says no run is going on it,
+2. LeafDiff's Rust side (`fix.rs`) refuses unless: no fix is kept for this PR, Sprocket says no run is going on it,
    the host says the PR is open, not from a fork, and still at the commit the interface shows. It then brings the
    checkout to that commit (it must have no change of its own), keeps the fix in `fixes` (the PR, the commit it
    starts from, the item), and starts the run: `POST /v1/runs` with the workflow, the PR, the folder and `request`
@@ -307,7 +307,7 @@ and you push, so that only Difflet writes to the host, and only on a click.
 What holds it together, in `fix.rs` and `checkout.rs`:
 
 - **No hook of the repository runs.** Every git command of the app goes through `checkout::git`, which sets
-  `core.hooksPath` to an empty folder of Difflet's (checked to be empty each time) and `core.fsmonitor=false`. A clone
+  `core.hooksPath` to an empty folder of LeafDiff's (checked to be empty each time) and `core.fsmonitor=false`. A clone
   whose hooks are a tracked folder (husky) would otherwise run the PR author's script as you, on a `status`, a
   `checkout` or a `commit`. This covers the checkouts made for reviews and questions too. Cost: a repository that
   uploads Git LFS objects from its `pre-push` hook doesn't upload them for a fix.
@@ -322,8 +322,8 @@ What holds it together, in `fix.rs` and `checkout.rs`:
 - **A checkout with changes of its own is never read as the PR's code**: `prepare` refuses it for a review or a fix,
   even when it is already at the head.
 - **Relied on, not checked here:** Sprocket keeps the agent's writes to what you approve. What an agent writes
-  outside the checkout (the clone's git configuration, say) is neither shown nor undone by Difflet.
-- **Not covered:** a run started on the PR from Sprocket's own window between Difflet's last look and its push; file
+  outside the checkout (the clone's git configuration, say) is neither shown nor undone by LeafDiff.
+- **Not covered:** a run started on the PR from Sprocket's own window between LeafDiff's last look and its push; file
   names with odd characters, shown as git quotes them.
 
 ### Post and submit
@@ -331,7 +331,7 @@ What holds it together, in `fix.rs` and `checkout.rs`:
 Built on 2026-12-01.
 
 - *Post* adds the finding to your drafts, on its line, with its title and body as the comment; its suggested change
-  only if you tick it. A comment can also be drafted on any line of the diff. Drafts stay in Difflet's SQLite (keyed
+  only if you tick it. A comment can also be drafted on any line of the diff. Drafts stay in LeafDiff's SQLite (keyed
   by host and path), so you can edit or remove one, and nobody sees them yet.
 - *Your review*, under the files, lists the drafts and the review's text. *Comment*, *Request changes* and *Approve*
   ask you to confirm, then send:
@@ -417,7 +417,7 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
 - `GET /v1/workflows?offered=true` (Tracket's list) leaves such a workflow out: Tracket takes the first workflow that
   runs requests for its "Ask an agent".
 
-## What Difflet calls
+## What LeafDiff calls
 
 | Where | Call | For |
 | --- | --- | --- |
@@ -447,7 +447,9 @@ Three staged pull requests on Sprocket, in this order. Tracket keeps working unc
   text of the item you ask about with its diff hunk. Sprocket's agents read the checkout on disk and send what they
   need to Anthropic, as for any Claude Code session.
 - **Kept locally:** item state, questions and answers, the repository mapping, in the app's SQLite file. Tokens stay in
-  Credential Manager.
+  Credential Manager. On its first start LeafDiff copies both from Difflet, its name up to v0.2.0 (`carry_over.rs`):
+  the database from `com.difflet.app`'s data folder, then the tokens of its connectors and of Sprocket. Difflet's own
+  are left as they are.
 - **To github.com, for updates:** an installed app asks for the latest release when it starts (unless turned off in
   Settings › Updates): GitHub sees your IP address and nothing else. A development build never asks.
 
