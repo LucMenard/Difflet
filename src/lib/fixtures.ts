@@ -1,6 +1,6 @@
 // Answers for a plain browser (no Tauri): made-up pull requests, a finished review and a question being answered, so
 // the screens can be looked at and checked without GitHub or Sprocket. Never loaded in the app.
-import type { Connector, Draft, Finding, Fix, FixChange, NewDraft, PrDetail, PrFile, PrState, PrSummary, Question, Run } from './api'
+import type { Connector, Draft, Finding, Fix, FixChange, NewDraft, PendingApproval, PrDetail, PrFile, PrState, PrSummary, Question, Run } from './api'
 
 const connectors: Connector[] = [
   { id: 'c1', kind: 'github', name: 'GitHub', web: 'https://github.com', login: 'luc' },
@@ -363,6 +363,31 @@ const started = new Map<string, Run>()
 
 const param = (name: string) => new URLSearchParams(globalThis.location?.search ?? '').get(name)
 
+/** What agents wait on you for: `?requests=none` shows the app with nobody asking */
+const requests = new Map<string, PendingApproval>(
+  param('requests') === 'none'
+    ? []
+    : [
+        [
+          'ap1',
+          {
+            id: 'ap1',
+            kind: 'tool',
+            summary: 'Bash',
+            toolName: 'Bash',
+            input: { command: 'make integration-test CLUSTER=snqd SUITE=keda-cooldown' },
+            createdAt: new Date(Date.now() - 90_000).toISOString(),
+            runId: 'r132',
+            runNumber: 132,
+            workflowName: 'Review a pull request',
+            stepId: 'code_review',
+            prKey: 'acme/shop#412',
+            held: null,
+          },
+        ],
+      ],
+)
+
 /** The fix on a pull request, with when it started: its run works, then waits for an approval, then is done */
 const fixes = new Map<string, { fix: Fix; started: number; number: number; stopped: boolean }>()
 const NEW_SHA = '9a41c9e2b7d4e5f60718293a4b5c6d7e8f901234'
@@ -641,6 +666,24 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       entry.q.state = 'running'
       entry.started = Date.now()
       return grow(entry)
+    }
+    case 'sprocket_approvals': {
+      const now = Date.now()
+      // A held decision is applied once its time is up
+      for (const [id, a] of requests) if (a.held && Date.parse(a.held.until) <= now) requests.delete(id)
+      return structuredClone([...requests.values()])
+    }
+    case 'sprocket_decide_approval': {
+      const a = requests.get(String(args.id))
+      if (!a || a.held) throw { kind: 'sprocket', message: 'It was already decided' }
+      a.held = { decision: args.allow ? 'approve' : 'reject', by: `Difflet: ${args.by}`, until: new Date(Date.now() + Number(args.undoSeconds) * 1000).toISOString() }
+      return null
+    }
+    case 'sprocket_undo_approval': {
+      const a = requests.get(String(args.id))
+      if (!a?.held) throw { kind: 'sprocket', message: 'Nothing is held: it was already applied' }
+      a.held = null
+      return null
     }
     case 'sprocket_cancel_question': {
       const entry = questions.get(String(args.id))!

@@ -272,6 +272,25 @@ export interface Approval {
   summary: string
 }
 
+/** What an agent on a pull request waits for a decision on */
+export interface PendingApproval {
+  id: string
+  /** `tool`: the agent asks to use a tool; `gate`: a step waits for a person */
+  kind: string
+  summary: string
+  toolName: string | null
+  input: Record<string, unknown> | null
+  createdAt: string
+  runId: string
+  runNumber: number
+  workflowName: string
+  stepId: string | null
+  /** Sprocket's name for the pull request: `acme/shop#412`, or `host/group/project#9` off github.com */
+  prKey: string
+  /** The decision taken and not yet applied: it can still be undone until `until` */
+  held: { decision: 'approve' | 'reject'; by: string; until: string } | null
+}
+
 /** A Sprocket run, as its lists describe it */
 export interface Run {
   id: string
@@ -428,6 +447,11 @@ export const api = {
   question: (id: string) => call<Question>('sprocket_question', { id }),
   followUp: (id: string, question: string) => call<Question>('sprocket_follow_up', { id, question }),
   cancelQuestion: (id: string) => call<Question>('sprocket_cancel_question', { id }),
+  approvals: () => call<PendingApproval[]>('sprocket_approvals'),
+  /** Held `undoSeconds` before it reaches the agent, so `undoApproval` can take it back */
+  decideApproval: (id: string, allow: boolean, by: string, undoSeconds: number) =>
+    call<unknown>('sprocket_decide_approval', { id, allow, by, undoSeconds }),
+  undoApproval: (id: string, by: string) => call<unknown>('sprocket_undo_approval', { id, by }),
 
   fix: (id: PrId) => call<Fix | null>('fix_get', { ...id }),
   /** Starts an agent on the checkout; `request` is what it is asked, `item` and `title` what is fixed */
