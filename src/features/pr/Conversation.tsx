@@ -18,7 +18,7 @@ const BADGE_TONE: Record<string, string> = { Agent: 'var(--t-r)', Author: 'var(-
 function Badge({ label }: { label: string }) {
   const tone = BADGE_TONE[label] ?? 'var(--t-n)'
   return (
-    <span className="h-[18px] rounded-full px-1.5 text-[11px] leading-[18px] font-semibold" style={{ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` }}>
+    <span className="h-[1.125rem] rounded-full px-1.5 text-[0.6875rem] leading-[1.125rem] font-semibold" style={{ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` }}>
       {label}
     </span>
   )
@@ -51,7 +51,7 @@ function CommentCard({ note, pr, onQuote }: { note: Note; pr: PrDetail; onQuote:
     <div className="flex gap-3 rounded-[14px] bg-muted px-3.5 py-3">
       <Avatar login={note.author} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
           <span className="font-semibold">{note.author ?? 'someone'}</span>
           {badge && <Badge label={badge} />}
           {note.kind === 'review' && <span className="text-xs text-muted-foreground">{verdictText(note.state)}</span>}
@@ -113,7 +113,7 @@ function Composer({ id, pr, quote, onQuote }: { id: PrId; pr: PrDetail; quote: Q
           readOnly={post.isPending}
           placeholder="Leave a comment…"
           aria-label="Leave a comment"
-          className="w-full resize-y rounded-[10px] border border-transparent bg-card px-3 py-2.5 font-sans text-[13px] leading-normal outline-none focus:border-ring"
+          className="w-full resize-y rounded-[10px] border border-transparent bg-card px-3 py-2.5 font-sans text-[0.8125rem] leading-normal outline-none focus:border-ring"
         />
         <div className="flex items-center gap-2">
           <span className={cn('flex-1 text-xs', post.error ? 'text-[var(--sev-high)]' : 'text-muted-foreground')}>
@@ -174,7 +174,7 @@ export function Conversation({ id, pr, runs }: { id: PrId; pr: PrDetail; runs: R
                 {t.line ? `:${t.line}` : t.originalLine ? ` (was line ${t.originalLine})` : ''}
               </button>
               <span
-                className="h-5 rounded-full px-2 text-[11px] leading-5 font-semibold"
+                className="h-5 rounded-full px-2 text-[0.6875rem] leading-5 font-semibold"
                 style={{
                   color: t.resolved ? 'var(--t-d)' : 'var(--t-w)',
                   background: `color-mix(in srgb, ${t.resolved ? 'var(--t-d)' : 'var(--t-w)'} 14%, transparent)`,
@@ -216,7 +216,7 @@ export function Conversation({ id, pr, runs }: { id: PrId; pr: PrDetail; runs: R
         <div key={e.key}>{item(e)}</div>
       ))}
       {list.length === 0 && (
-        <span className="p-2.5 text-[13px] text-muted-foreground">{filter === 'unresolved' ? 'No unresolved threads.' : 'Nothing said on it yet.'}</span>
+        <span className="p-2.5 text-[0.8125rem] text-muted-foreground">{filter === 'unresolved' ? 'No unresolved threads.' : 'Nothing said on it yet.'}</span>
       )}
       <Composer id={id} pr={pr} quote={quote} onQuote={setQuote} />
     </section>

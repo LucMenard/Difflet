@@ -309,7 +309,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
             {diffMode === 'one' && one && (
               <div className="overflow-hidden rounded-[14px] bg-muted">
                 <div className="flex items-center gap-3 border-b px-3 py-1.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{one.path}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{one.path}</span>
                   <ThreadCount count={openThreads.get(one.path) ?? 0} />
                   {ready && (
                     <Button size="xs" variant="ghost" onClick={() => explain({ kind: 'file', path: one.path })}>
@@ -336,7 +336,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                       >
                         {folded ? <ChevronRight /> : <ChevronDown />}
                       </Button>
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{f.path}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{f.path}</span>
                       <ThreadCount count={openThreads.get(f.path) ?? 0} />
                       {marked.has(f.path) && <span role="img" aria-label="Has comments or findings" className="size-1.5 shrink-0 rounded-full bg-[var(--brand)]" />}
                       <Stat file={f} />

@@ -130,8 +130,9 @@
     --m1: #A9BDB5;
     --m2: #3F8169;
     --m3: #22604D;
-    /* The window's own bar (14px around a 56px bar): dialogs open under it, so the window can still be moved */
-    --chrome: 70px;
+    /* The window's own bar (0.875rem around a 3.5rem bar, following the text size): dialogs open under it, so the
+     * window can still be moved */
+    --chrome: 4.375rem;
 }
 .dark {
     --ground: #0B0C0C;

@@ -235,10 +235,10 @@ export function ThreadCard({
       </div>
       {open && showCode && codeLine && (
         <div
-          className="-mx-4 flex overflow-hidden bg-[color-mix(in_srgb,var(--t-d)_13%,transparent)] py-1 pr-3.5 font-mono text-xs text-[var(--t-d)]"
+          className="-mx-4 flex overflow-hidden bg-[color-mix(in_srgb,var(--t-d)_13%,transparent)] py-1 pr-3.5 font-mono text-[length:var(--code-size)] text-[var(--t-d)]"
           title="The line, as the diff showed it then"
         >
-          <span className="w-10 shrink-0 pr-2.5 text-right text-muted-foreground">{thread.line ?? thread.originalLine ?? ''}</span>
+          <span className="w-[6ch] shrink-0 pr-2.5 text-right text-muted-foreground">{thread.line ?? thread.originalLine ?? ''}</span>
           <span className="w-3.5 shrink-0">{codeLine[0]}</span>
           <span className="truncate whitespace-pre">{codeLine.slice(1)}</span>
         </div>
@@ -248,7 +248,7 @@ export function ThreadCard({
           <div key={c.id} className="flex gap-3">
             <Avatar login={c.author} />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-              <span className="flex items-center gap-2 text-[13px]">
+              <span className="flex items-center gap-2 text-[0.8125rem]">
                 <span className="font-semibold">{c.author ?? 'someone'}</span>
                 <span className="text-xs text-muted-foreground">{ago(c.createdAt)}</span>
                 {canReply && (
@@ -322,7 +322,7 @@ export function ThreadCard({
 /** A person's two letters in a circle */
 export function Avatar({ login }: { login: string | null }) {
   return (
-    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-card text-[11px] font-semibold shadow-[inset_0_0_0_1px_var(--line)]">
+    <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-full bg-card text-[0.6875rem] font-semibold shadow-[inset_0_0_0_1px_var(--line)]">
       {initials(login)}
     </span>
   )

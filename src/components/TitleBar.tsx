@@ -69,9 +69,9 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-14 shrink-0 select-none items-center gap-[18px] rounded-[20px] bg-card py-2 pr-2.5 pl-[18px] text-foreground"
+      className="flex h-14 shrink-0 select-none items-center gap-[1.125rem] rounded-[20px] bg-card py-2 pr-2.5 pl-[1.125rem] text-foreground"
     >
-      <span data-tauri-drag-region className="flex items-center gap-2.5 text-[15px] font-semibold">
+      <span data-tauri-drag-region className="flex items-center gap-2.5 text-[0.9375rem] font-semibold">
         <Logo />
         <span data-tauri-drag-region className="pointer-events-none">
           {title}
@@ -79,7 +79,7 @@ export function TitleBar() {
       </span>
       <nav aria-label="LeafDiff" className="flex gap-0.5">
         {/* One screen today. A click goes back to the board, as closing the open pull request does */}
-        <button type="button" aria-current="page" onClick={unpick} className="flex h-[38px] items-center rounded-[12px] bg-muted px-3.5 text-[13px] font-semibold">
+        <button type="button" aria-current="page" onClick={unpick} className="flex h-[2.375rem] items-center rounded-[12px] bg-muted px-3.5 text-[0.8125rem] font-semibold">
           Reviews
         </button>
       </nav>
@@ -87,9 +87,9 @@ export function TitleBar() {
       <button
         type="button"
         onClick={() => setPalette(true)}
-        className="flex h-10 w-[300px] min-w-0 shrink items-center gap-2.5 rounded-[12px] bg-muted px-3 text-left text-[13px] text-muted-foreground transition-colors hover:bg-accent"
+        className="flex h-10 w-[18.75rem] min-w-0 shrink items-center gap-2.5 rounded-[12px] bg-muted px-3 text-left text-[0.8125rem] text-muted-foreground transition-colors hover:bg-accent"
       >
-        <Search className="size-[15px] shrink-0" aria-hidden />
+        <Search className="size-[0.9375rem] shrink-0" aria-hidden />
         <span className="min-w-0 flex-1 truncate">Search pull requests, or run a command…</span>
         <kbd className="text-xs">Ctrl K</kbd>
       </button>
@@ -102,14 +102,14 @@ export function TitleBar() {
           onClick={() => openSettings()}
           className="flex size-10 items-center justify-center rounded-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         >
-          <SlidersHorizontal className="size-[18px]" />
+          <SlidersHorizontal className="size-[1.125rem]" />
         </button>
         <button
           type="button"
           aria-label={`Signed in: ${who}. Open the accounts`}
           title={who}
           onClick={() => openSettings('accounts')}
-          className="relative flex size-[34px] items-center justify-center rounded-full bg-muted text-xs font-semibold"
+          className="relative flex size-[2.125rem] items-center justify-center rounded-full bg-muted text-xs font-semibold"
         >
           {initials(first?.login)}
           {sprocket && <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-card bg-[var(--t-d)]" aria-hidden />}

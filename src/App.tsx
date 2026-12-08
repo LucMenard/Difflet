@@ -12,6 +12,7 @@ import { itemKey } from '@/lib/items'
 import { useLayout } from '@/lib/layout'
 import { useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
+import { setTextSize, stepText } from '@/lib/textSize'
 import { cn } from '@/lib/utils'
 
 export default function App() {
@@ -24,9 +25,25 @@ export default function App() {
   // Explanations come from Sprocket: without it the panel isn't there
   const sprocketReady = useSprocketReady()
 
-  // Ctrl B shows or hides the list, Ctrl K opens the palette, Ctrl , opens Settings
+  // Ctrl B shows or hides the list, Ctrl K opens the palette, Ctrl , opens Settings; Ctrl + and Ctrl − change the
+  // text size, Ctrl 0 puts it back
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        // With or without Shift: + is Shift = on many keyboards, and the keypad has its own
+        const by = e.key === '+' || e.key === '=' ? 1 : e.key === '-' ? -1 : 0
+        if (by) {
+          e.preventDefault()
+          stepText(by)
+          return
+        }
+        // By the key's place: the top row's 0 needs Shift on AZERTY
+        if (e.code === 'Digit0' || e.code === 'Numpad0') {
+          e.preventDefault()
+          setTextSize('default')
+          return
+        }
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
       const key = e.key.toLowerCase()
       if (key === 'b') {
