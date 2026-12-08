@@ -97,6 +97,19 @@ let lateAsked = false
 const manualStatus: Record<string, string | null> = {}
 /** The head of #412 once its branch was updated from main */
 let updatedHead: string | null = null
+/** Who was asked for a review of #412 here */
+const askedNow: string[] = []
+/** Everyone on the hosts, as a search finds them; the first ones are on acme/shop */
+const PEOPLE = [
+  { login: 'ana', name: 'Ana Ruiz' },
+  { login: 'bo', name: 'Bo Lind' },
+  { login: 'luc', name: null },
+  { login: 'nadia', name: 'Nadia Haddad' },
+  { login: 'tom', name: 'Tom Okafor' },
+  { login: 'kim', name: 'Kim Park' },
+  { login: 'zed', name: null },
+  { login: 'outsider', name: 'Olga Stein' },
+]
 /** What GitHub says of each when asked: one of each standing in acme/shop */
 const STATES: Record<string, PrState> = {
   'acme/shop#412': { checks: 'FAILURE', review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE' },
@@ -567,7 +580,13 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       // `?fork=1`: as if it came from a fork
       // `?mine=1`: your own pull request. Once its branch is updated, it is at a new head
       if (args.number === 412)
-        return { ...structuredClone(detail), crossRepository: param('fork') === '1', author: param('mine') === '1' ? 'luc' : detail.author, headSha: updatedHead ?? detail.headSha }
+        return {
+          ...structuredClone(detail),
+          crossRepository: param('fork') === '1',
+          author: param('mine') === '1' ? 'luc' : detail.author,
+          headSha: updatedHead ?? detail.headSha,
+          reviewers: [...detail.reviewers.filter((r) => !askedNow.includes(r.name)), ...askedNow.map((name) => ({ name, state: 'REQUESTED' }))],
+        }
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
       return { ...detail, ...pr, state: 'OPEN', threads: [], conversation: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
     }
@@ -615,6 +634,23 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       if (param('update') === 'slow') return { headSha: null }
       updatedHead = 'f'.repeat(40)
       return { headSha: updatedHead }
+    }
+    case 'repo_people':
+      // `?people=fail`: the host won't say who is on the repository
+      await wait(400)
+      if (param('people') === 'fail') throw { kind: 'forge', message: 'GitHub: Resource not accessible by personal access token' }
+      return PEOPLE.slice(0, 7)
+    case 'people_find': {
+      const q = String(args.query).trim().replace(/^@/, '').toLowerCase()
+      return PEOPLE.filter((p) => p.login.includes(q) || p.name?.toLowerCase().includes(q)).slice(0, 8)
+    }
+    case 'pr_request_reviewers': {
+      // `?request=fail`: the host refuses the whole request; `?request=one`: it keeps one reviewer, as GitLab Free does
+      await wait(700)
+      if (param('request') === 'fail') throw { kind: 'forge', message: 'GitHub: Reviews may only be requested from collaborators: outsider' }
+      const logins = (args.logins as string[]).filter((l) => l !== 'ana')
+      for (const l of param('request') === 'one' ? logins.slice(0, 1) : logins) if (!askedNow.includes(l)) askedNow.push(l)
+      return [...askedNow, 'luc']
     }
     case 'pr_files':
       // A long pull request, to see that "All files" stays light

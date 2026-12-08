@@ -1,6 +1,7 @@
 // Every call to the Rust side goes through here. Outside Tauri (a plain browser, to look at the interface) the calls
 // are answered by the fixtures, so the screens can be checked without GitHub or Sprocket.
 import { invoke } from '@tauri-apps/api/core'
+import type { Person } from './reviewers'
 import type { Behind, UpdateMethod } from './updateBranch'
 
 export const inTauri = '__TAURI_INTERNALS__' in window
@@ -435,6 +436,12 @@ export const api = {
   prBehind: (id: PrId) => call<Behind>('pr_behind', { ...id }),
   /** Brings the target's commits in, only while the head is `headSha`: the new head, or null while the host is at it */
   prUpdateBranch: (id: PrId, method: UpdateMethod, headSha: string) => call<{ headSha: string | null }>('pr_update_branch', { ...id, method, headSha }),
+  /** Who can be asked for a review on the repository */
+  repoPeople: (connector: string, repo: string) => call<Person[]>('repo_people', { connector, repo }),
+  /** A person on the host, by username or name */
+  peopleFind: (connector: string, query: string) => call<Person[]>('people_find', { connector, query }),
+  /** Asks these people for a review, on the host at once: who it asks now, by login */
+  requestReviewers: (id: PrId, logins: string[]) => call<string[]>('pr_request_reviewers', { ...id, logins }),
 
   drafts: (id: PrId) => call<Draft[]>('drafts_list', { ...id }),
   draftAdd: (id: PrId, draft: NewDraft) => call<Draft>('draft_add', { ...id, draft }),

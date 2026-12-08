@@ -172,7 +172,7 @@ pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> 
 }
 
 /// Every page of a list, while GitLab says there is a next one
-async fn all_pages(api: &Api<'_>, path: &str) -> Result<Vec<Value>> {
+pub(crate) async fn all_pages(api: &Api<'_>, path: &str) -> Result<Vec<Value>> {
     let mut items = Vec::new();
     let mut page = 1;
     for _ in 0..MAX_PAGES {
