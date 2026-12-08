@@ -33,6 +33,12 @@ export function useSprocketReady(): boolean {
   return sprocketSeenAt > 0 && session.dataUpdatedAt - sprocketSeenAt < SPROCKET_GRACE
 }
 
+/** What agents on pull requests wait on you for, read every few seconds while Sprocket answers */
+export function useApprovals() {
+  const ready = useSprocketReady()
+  return useQuery({ queryKey: ['approvals'], queryFn: api.approvals, enabled: ready, refetchInterval: 2_500, retry: false })
+}
+
 export function useViewed(id: PrId) {
   return useQuery({ queryKey: ['viewed', ...prKey(id)], queryFn: () => api.viewedFiles(id) })
 }

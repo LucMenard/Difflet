@@ -2,6 +2,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Copy, Minus, Search, SlidersHorizontal, Square, X } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Logo } from '@/components/Logo'
+import { Requests } from '@/features/requests/Requests'
 import { inTauri } from '@/lib/api'
 import { useConnectors, useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -93,6 +94,7 @@ export function TitleBar() {
         <kbd className="text-xs">Ctrl K</kbd>
       </button>
       <span className="flex items-center gap-1.5">
+        <Requests />
         <button
           type="button"
           aria-label="Settings"

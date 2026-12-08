@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, ExternalLink, MessageCircleQuestion, PanelLe
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { PrRequests } from '@/features/requests/Requests'
 import { messageOf, type PrDetail, type PrFile, type PrId } from '@/lib/api'
 import { CHECKS } from '@/lib/checks'
 import { ago } from '@/lib/dates'
@@ -237,6 +238,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
             )}
             <Description pr={pr} />
             {/* Without Sprocket, what it offers isn't there at all */}
+            {state.connected && <PrRequests id={id} />}
             {state.connected && <FixSection state={state} pr={pr} />}
             {state.connected && <AgentReview state={state} pr={pr} />}
             <Conversation id={id} pr={pr} runs={state.connected ? (state.runs.data ?? []) : []} />
