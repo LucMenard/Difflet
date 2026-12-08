@@ -17,6 +17,7 @@ import { FilesTab } from './FilesTab'
 import { FixSection } from './Fix'
 import { FixContext } from './fixOffer'
 import { ReviewButton } from './ReviewButton'
+import { StatusMenu } from './StatusMenu'
 import { Conversation } from './Conversation'
 import { UpdateBranch } from './UpdateBranch'
 import { YourReview } from './YourReview'
@@ -179,6 +180,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
               >
                 {pill.label}
               </span>
+              <StatusMenu key={`${pr.connector}/${pr.repo}#${pr.number}`} pr={pr} />
               <span className="min-w-0 truncate font-mono text-xs" title={`${pr.headRef} into ${pr.baseRef}`}>
                 {pr.headRef}
               </span>

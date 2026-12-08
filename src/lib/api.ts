@@ -78,6 +78,8 @@ export interface PrSummary {
   checks: string | null
   /** The list itself says it can't merge for conflicts (GitLab's); GitHub's conflicts are asked apart */
   conflicts: boolean
+  /** Its head commit, when the list itself says */
+  headSha?: string | null
 }
 
 /** What a host says of a listed pull request beyond the list */
@@ -88,6 +90,22 @@ export interface PrState {
   review: string | null
   /** `MERGEABLE`, `CONFLICTING`, `UNKNOWN` (the host is working it out); null when not said */
   mergeable: string | null
+  /** Its head commit */
+  headSha?: string | null
+}
+
+/** What LeafDiff knows of a pull request here, for its local status (`localStatus.ts`) */
+export interface LocalFacts {
+  /** Comments of your review not published */
+  drafts: number
+  /** The status you set by hand */
+  manual: string | null
+  /** The head commit at which you last published a review from LeafDiff */
+  publishedHead: string | null
+  /** A run LeafDiff started that is going: `running`, or `waiting` on you */
+  active: string | null
+  /** The latest review LeafDiff started since you last published */
+  review: { state: string | null; findings: number; dismissed: number } | null
 }
 
 export interface PrStates {
@@ -407,6 +425,12 @@ export const api = {
   prChecks: (connector: string, prs: { repo: string; number: number }[]) => call<PrStates>('pr_checks', { connector, prs }),
   prDetail: (id: PrId) => call<PrDetail>('pr_detail', { ...id }),
   prFiles: (id: PrId) => call<PrFile[]>('pr_files', { ...id }),
+  /** What LeafDiff knows of each pull request, by `connector/repo#number` */
+  localStatuses: (prs: { connector: string; repo: string; number: number }[]) => call<Record<string, LocalFacts>>('local_statuses', { prs }),
+  /** A status set by hand, or none to go back to automatic */
+  setLocalStatus: (id: PrId, status: string | null) => call<void>('set_local_status', { ...id, status }),
+  /** Asks Sprocket how the runs LeafDiff started are doing: whether anything changed */
+  runsRefresh: () => call<boolean>('runs_refresh'),
   /** How far behind its target branch the pull request is */
   prBehind: (id: PrId) => call<Behind>('pr_behind', { ...id }),
   /** Brings the target's commits in, only while the head is `headSha`: the new head, or null while the host is at it */

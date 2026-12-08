@@ -53,7 +53,8 @@ import {
   type RepoGroup,
   type Standing,
 } from '@/lib/listing'
-import { useChecks, useConnectors, useFollowedRepos, usePrList } from '@/lib/queries'
+import { LOCAL_STATUSES, STATUS_INFO, statusLanes, statusOf, statusSummary, statusTab, type LocalStatus } from '@/lib/localStatus'
+import { useChecks, useConnectors, useFollowedRepos, useLocalFacts, usePrList } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
@@ -136,7 +137,22 @@ function CiMark({ state }: { state: string | null }) {
 }
 
 /** A pull request under its repository's header, which is where its repository and its connector are named */
-function Row({ pr, standing, checks, current, onPick }: { pr: PrSummary; standing: Standing; checks: string | null; current: boolean; onPick: () => void }) {
+function Row({
+  pr,
+  standing,
+  status,
+  checks,
+  current,
+  onPick,
+}: {
+  pr: PrSummary
+  standing: Standing
+  /** Your local status, on the tabs that have them */
+  status?: LocalStatus
+  checks: string | null
+  current: boolean
+  onPick: () => void
+}) {
   const dragging = useDragging(`pr:${keyOf(pr)}`)
   return (
     // The row drags as a whole: its link is what another app would get
@@ -160,7 +176,12 @@ function Row({ pr, standing, checks, current, onPick }: { pr: PrSummary; standin
         <span className="flex min-w-0 items-center gap-1.5 pl-5 text-xs text-muted-foreground">
           <CiMark state={checks} />
           <span className="truncate">{pr.author ?? 'unknown'}</span>
-          <span className="ml-auto shrink-0">{ago(pr.updatedAt)}</span>
+          {status && (
+            <span className="ml-auto shrink-0 font-semibold" style={{ color: STATUS_INFO[status].tone }} title={`Your status: ${STATUS_INFO[status].label}`}>
+              {STATUS_INFO[status].tag}
+            </span>
+          )}
+          <span className={cn('shrink-0', !status && 'ml-auto')}>{ago(pr.updatedAt)}</span>
         </span>
         {pr.labels.length > 0 && (
           <span className="flex flex-wrap items-center gap-1 pl-5">
@@ -302,7 +323,20 @@ function Toggle({ on, onClick, children, title }: { on: boolean; onClick: () => 
 const toggled = (list: string[], value: string) => (list.includes(value) ? list.filter((v) => v !== value) : [...list, value])
 
 /** The filters: what the list holds decides what can be chosen; what you chose stays listed even when it holds none */
-function FilterPanel({ items, checks, filters, set }: { items: PrSummary[]; checks: Checks; filters: Filters; set: (patch: Partial<Filters>) => void }) {
+function FilterPanel({
+  items,
+  checks,
+  filters,
+  set,
+  status,
+}: {
+  items: PrSummary[]
+  checks: Checks
+  filters: Filters
+  set: (patch: Partial<Filters>) => void
+  /** Your local statuses, on the tabs that have them */
+  status?: (pr: PrSummary) => LocalStatus
+}) {
   const f = useMemo(() => facets(items), [items])
   // Where pull requests stand: offered where at least one does, plus what was chosen before
   const stood = standingCounts(items, checks)
@@ -334,6 +368,26 @@ function FilterPanel({ items, checks, filters, set }: { items: PrSummary[]; chec
           ))}
         </div>
       </div>
+      {status && (
+        <div className={group}>
+          <span className={heading} id="filter-yours">
+            Your status
+          </span>
+          <div role="group" aria-labelledby="filter-yours" className="flex flex-wrap gap-1">
+            {LOCAL_STATUSES.map((s) => {
+              const count = items.filter((pr) => pr.state === 'open' && status(pr) === s).length
+              if (count === 0 && !filters.statuses.includes(s)) return null
+              return (
+                <Toggle key={s} on={filters.statuses.includes(s)} onClick={() => set({ statuses: toggled(filters.statuses, s) as LocalStatus[] })} title={STATUS_INFO[s].hint}>
+                  <span className="size-2 shrink-0 rounded-full" style={{ background: STATUS_INFO[s].tone }} aria-hidden />
+                  <span className="truncate">{STATUS_INFO[s].label}</span>
+                  <span className="opacity-60">{count}</span>
+                </Toggle>
+              )
+            })}
+          </div>
+        </div>
+      )}
       {stands.length > 1 || filters.standings.length > 0 ? (
         <div className={group}>
           <span className={heading} id="filter-status">
@@ -415,6 +469,15 @@ const LANE_TONE: Record<Lane, string> = {
   closed: MERGED,
 }
 
+/** A column of the board: where pull requests stand on their host, or your local status */
+interface BoardLane {
+  id: string
+  label: string
+  help: string
+  tone: string
+  items: PrSummary[]
+}
+
 /** A pull request on the board: a card that opens it, and drags as its row does */
 function Card({ pr, standing, checks, onPick }: { pr: PrSummary; standing: Standing; checks: string | null; onPick: () => void }) {
   const dragging = useDragging(`pr:${keyOf(pr)}`)
@@ -453,28 +516,30 @@ function Card({ pr, standing, checks, onPick }: { pr: PrSummary; standing: Stand
  * pull requests there, folding as they do in the list.
  */
 function Board({
-  shown,
+  lanes,
   checks,
   folded,
   setFolded,
   onPick,
 }: {
-  shown: PrSummary[]
+  lanes: BoardLane[]
   checks: Checks
   folded: string[]
   setFolded: (keys: string[], fold: boolean) => void
   onPick: (pr: PrSummary) => void
 }) {
-  const lanes = laneList(shown, checks)
   return (
     <div className="min-h-0 flex-1 overflow-auto px-0.5 pb-0.5">
-      <div className="grid min-w-[55rem] items-start gap-2.5 pt-1" style={{ gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` }}>
+      <div
+        className="grid items-start gap-2.5 pt-1"
+        style={{ gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))`, minWidth: `${Math.max(55, lanes.length * 11)}rem` }}
+      >
         {lanes.map((lane) => {
           const groups = groupList(lane.items, checks)
           return (
             <section key={lane.id} aria-label={`${lane.label}: ${lane.items.length}`} className="flex flex-col gap-1 rounded-[16px] bg-muted p-2.5">
               <h2 className="flex items-center gap-2 px-1.5 pt-0.5 pb-1.5 text-[0.8125rem] font-semibold" title={lane.help}>
-                <span className="size-2 rounded-full" style={{ background: LANE_TONE[lane.id] }} aria-hidden />
+                <span className="size-2 rounded-full" style={{ background: lane.tone }} aria-hidden />
                 {lane.label}
                 <span className="ml-auto font-medium text-muted-foreground tabular-nums">{lane.items.length}</span>
               </h2>
@@ -546,7 +611,19 @@ export function PrList({ wide = false }: { wide?: boolean }) {
 
   const items = useMemo(() => (list.data ?? []).flatMap((part) => part.items), [list.data])
   const ci = useChecks(items, all)
-  const shown = useMemo(() => sortList(filterList(items, ci.checks, filters), order, ci.checks), [items, ci.checks, filters, order])
+  // Your local statuses, on the tabs of pull requests you review
+  const withStatus = statusTab(tab)
+  const openItems = useMemo(() => items.filter((pr) => pr.state === 'open'), [items])
+  const facts = useLocalFacts(openItems, connected && withStatus)
+  const status = useMemo(() => (withStatus ? (pr: PrSummary) => statusOf(pr, facts, ci.checks).status : undefined), [withStatus, facts, ci.checks])
+  const shown = useMemo(() => sortList(filterList(items, ci.checks, filters, status), order, ci.checks), [items, ci.checks, filters, order, status])
+  const lanes: BoardLane[] = useMemo(
+    () =>
+      status
+        ? statusLanes(shown, status).map((l) => ({ id: l.id, label: STATUS_INFO[l.id].label, help: STATUS_INFO[l.id].hint, tone: STATUS_INFO[l.id].tone, items: l.items }))
+        : laneList(shown, ci.checks).map((l) => ({ ...l, tone: LANE_TONE[l.id] })),
+    [status, shown, ci.checks],
+  )
   // One group per repository, from what the filters left: a header never counts rows that aren't under it
   const groups = useMemo(() => groupList(shown, ci.checks, items), [shown, ci.checks, items])
   const allFolded = groups.length > 0 && groups.every((g) => folded.includes(g.key))
@@ -593,7 +670,7 @@ export function PrList({ wide = false }: { wide?: boolean }) {
       </div>
     )
   } else if (showBoard) {
-    body = <Board shown={shown} checks={ci.checks} folded={folded} setFolded={setFolded} onPick={(pr) => pick({ connector: pr.connector, repo: pr.repo, number: pr.number })} />
+    body = <Board lanes={lanes} checks={ci.checks} folded={folded} setFolded={setFolded} onPick={(pr) => pick({ connector: pr.connector, repo: pr.repo, number: pr.number })} />
   } else if (shown.length === 0) {
     body = <p className="m-auto p-6 text-center text-sm text-muted-foreground">{items.length > 0 ? 'Nothing matches the filters.' : 'Nothing here.'}</p>
   } else {
@@ -620,6 +697,7 @@ export function PrList({ wide = false }: { wide?: boolean }) {
                       key={prKeyOf(pr)}
                       pr={pr}
                       standing={standingOf(pr, ci.checks)}
+                      status={status && pr.state === 'open' ? status(pr) : undefined}
                       checks={pr.state === 'open' ? checksOf(pr, ci.checks) : null}
                       current={picked?.connector === pr.connector && picked.repo === pr.repo && picked.number === pr.number}
                       onPick={() => pick({ connector: pr.connector, repo: pr.repo, number: pr.number })}
@@ -670,7 +748,8 @@ export function PrList({ wide = false }: { wide?: boolean }) {
 
   // What the list says in one line, under its title: how many stand in each column of the board
   const laneCounts = laneList(shown, ci.checks).filter((l) => l.items.length > 0)
-  const summary = list.data && !waiting && !noRepos ? laneCounts.map((l) => `${l.items.length} ${l.label.toLowerCase()}`).join(' · ') : ''
+  const said = status ? statusSummary(shown, status) : laneCounts.map((l) => `${l.items.length} ${l.label.toLowerCase()}`).join(' · ')
+  const summary = list.data && !waiting && !noRepos ? said : ''
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-0.5 p-2.5">
@@ -750,7 +829,7 @@ export function PrList({ wide = false }: { wide?: boolean }) {
           </div>
         )}
       </div>
-      {panel && <FilterPanel items={items} checks={ci.checks} filters={filters} set={setFilters} />}
+      {panel && <FilterPanel items={items} checks={ci.checks} filters={filters} set={setFilters} status={status} />}
       {notes.length > 0 && (
         <div className="mb-2 flex flex-col gap-1 rounded-[12px] bg-muted px-3 py-2 text-xs text-muted-foreground" role="status">
           {notes}

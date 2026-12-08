@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, ExternalLink, GitMerge, TriangleAlert } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { Menu } from '@/components/Menu'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { api, messageOf, type PrDetail } from '@/lib/api'
@@ -122,7 +123,7 @@ export function UpdateBranch({ state, pr }: { state: ReturnType<typeof usePr>; p
   )
 }
 
-/** The button and its menu of ways: Escape or a click elsewhere closes it, and focus goes back to the button */
+/** The button and its menu of ways */
 function Split({
   label,
   icon,
@@ -140,41 +141,10 @@ function Split({
   setMenu: (open: boolean) => void
   children: React.ReactNode
 }) {
-  const box = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
 
-  useEffect(() => {
-    if (!menu) return
-    const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
-    items()[0]?.focus()
-    const close = (focus: boolean) => {
-      setMenu(false)
-      if (focus) toggle.current?.focus()
-    }
-    const onDown = (e: MouseEvent) => {
-      if (!box.current?.contains(e.target as Node)) close(false)
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        close(true)
-      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const list = items()
-        const at = list.indexOf(document.activeElement as HTMLButtonElement)
-        list[(at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length]?.focus()
-      }
-    }
-    document.addEventListener('mousedown', onDown)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('mousedown', onDown)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [menu, setMenu])
-
   return (
-    <div ref={box} className="relative flex shrink-0">
+    <div className="relative flex shrink-0">
       <Button size="sm" variant="outline" className="rounded-r-none" disabled={!!off} title={off ?? undefined} onClick={onRun}>
         {icon}
         {label}
@@ -193,11 +163,9 @@ function Split({
       >
         <ChevronDown className="size-3.5" />
       </Button>
-      {menu && (
-        <div role="menu" aria-label="How to update the branch" className="pop absolute top-full right-0 z-20 mt-1 w-80 rounded-[12px] bg-popover p-1 shadow-float">
-          {children}
-        </div>
-      )}
+      <Menu open={menu} setOpen={setMenu} trigger={toggle} label="How to update the branch" className="top-full right-0 w-80">
+        {children}
+      </Menu>
     </div>
   )
 }

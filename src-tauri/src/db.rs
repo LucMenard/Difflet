@@ -103,6 +103,25 @@ const MIGRATIONS: &[&str] = &[
         at        TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
     );
     "#,
+    // 7: the Sprocket runs LeafDiff started on each pull request, as last seen, and each pull request's local status:
+    // set by hand, and the head at which you last published a review
+    r#"
+    CREATE TABLE runs (
+        run_id         TEXT PRIMARY KEY,
+        pr_key         TEXT NOT NULL,
+        kind           TEXT NOT NULL,
+        state          TEXT,
+        finding_count  INTEGER,
+        started_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+    );
+    CREATE INDEX runs_by_pr ON runs (pr_key, started_at);
+    CREATE TABLE statuses (
+        pr_key          TEXT PRIMARY KEY,
+        manual          TEXT,
+        published_head  TEXT,
+        published_at    TEXT
+    );
+    "#,
 ];
 
 /// The settings the interface may read and write
@@ -136,7 +155,7 @@ impl Db {
         Self(Mutex::new(conn))
     }
 
-    fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
+    pub(crate) fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> Result<T> {
         let conn = self.0.lock().unwrap_or_else(|e| e.into_inner());
         f(&conn).map_err(failed)
     }

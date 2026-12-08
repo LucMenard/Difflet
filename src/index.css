@@ -96,6 +96,7 @@
     --color-t-f: var(--t-f);
     --color-t-d: var(--t-d);
     --color-t-n: var(--t-n);
+    --color-t-p: var(--t-p);
     --color-m2: var(--m2);
     --color-scrim: var(--scrim);
     --shadow-float: var(--shadow);
@@ -122,6 +123,7 @@
     --t-f: #B4402A;
     --t-d: #226E4E;
     --t-n: #7C8380;
+    --t-p: #6A4BB5;
     --btn: #181C1A;
     --btn-fg: #FFFFFF;
     --shadow: 0 18px 40px rgba(30, 40, 35, 0.12);
@@ -149,6 +151,7 @@
     --t-f: #F5A08A;
     --t-d: #8FD4AE;
     --t-n: #878E8B;
+    --t-p: #C3ADF0;
     --btn: #F0F2F1;
     --btn-fg: #141615;
     --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);

@@ -87,6 +87,7 @@ fn summaries(connector: &str, list: &[Value]) -> Vec<PrSummary> {
                 checks: checks_of(mr["head_pipeline"]["status"].as_str().or(mr["pipeline"]["status"].as_str())),
                 // Only a plain yes: anything else (absent, not worked out yet) says nothing
                 conflicts: mr["has_conflicts"].as_bool() == Some(true),
+                head_sha: mr["sha"].as_str().map(str::to_string),
             })
         })
         .collect()

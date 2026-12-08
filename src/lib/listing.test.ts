@@ -54,7 +54,7 @@ test('filters by repository, label, author, checks, drafts and words', () => {
   // GitLab's way of writing a number
   assert.deepEqual(numbers(filterList(items, checks, { ...NO_FILTERS, text: '!5' })), [5])
   assert.equal(activeCount(NO_FILTERS), 0)
-  assert.equal(activeCount({ text: ' x ', repos: ['a'], labels: ['b', 'c'], authors: [], ci: 'failing', standings: ['conflicts', 'draft'], hideDrafts: true }), 8)
+  assert.equal(activeCount({ text: ' x ', repos: ['a'], labels: ['b', 'c'], authors: [], ci: 'failing', standings: ['conflicts', 'draft'], statuses: ['done'], hideDrafts: true }), 9)
 })
 
 test('filters by where pull requests stand, any of those chosen', () => {

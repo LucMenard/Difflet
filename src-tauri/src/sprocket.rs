@@ -373,7 +373,9 @@ pub async fn sprocket_start_review(
         "folder": checkout.folder,
         "startedBy": format!("{SENDER}: {}", review.started_by.trim()),
     });
-    send(&http, &conn, Method::POST, "/v1/runs", Some(body)).await
+    let run = send(&http, &conn, Method::POST, "/v1/runs", Some(body)).await?;
+    crate::status::started(&db, &key, &run, "review");
+    Ok(run)
 }
 
 #[derive(Deserialize)]

@@ -11,6 +11,7 @@ mod github;
 mod gitlab;
 mod review;
 mod sprocket;
+mod status;
 
 use tauri::Manager;
 
@@ -61,6 +62,9 @@ pub fn run() {
             forge::pr_files,
             branch::pr_behind,
             branch::pr_update_branch,
+            status::local_statuses,
+            status::set_local_status,
+            status::runs_refresh,
             review::drafts_list,
             review::draft_add,
             review::draft_update,

@@ -73,6 +73,7 @@ fn summaries(connector: &str, api_base: &str, search: &Value) -> Vec<PrSummary> 
                 // Asked apart (`states`): the search doesn't say
                 checks: None,
                 conflicts: false,
+                head_sha: None,
             })
         })
         .collect()
@@ -111,6 +112,7 @@ fn pulls(connector: &str, repo: &str, page: &Value) -> Vec<PrSummary> {
                 labels: labels_of(&p["labels"]),
                 checks: None,
                 conflicts: false,
+                head_sha: p["head"]["sha"].as_str().map(str::to_string),
             })
         })
         .collect()
@@ -203,9 +205,9 @@ pub async fn list(api: &Api<'_>, tab: &str, repos: &[String]) -> Result<Listed> 
 
 /// What is asked of each listed pull request: its checks, and with them what its reviews say and whether it merges
 /// cleanly. The same fields as the pane's own query, plus `mergeable`.
-const STATE_FIELDS: &str = "mergeable reviewDecision latestReviews(first: 30) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+const STATE_FIELDS: &str = "mergeable reviewDecision latestReviews(first: 30) { nodes { state } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } headRefOid";
 /// The checks alone: what a server that refuses the fields above is asked instead
-const CHECKS_FIELDS: &str = "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+const CHECKS_FIELDS: &str = "commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } headRefOid";
 
 /// The query for the state of pull requests, several repositories and pull requests in one call, each under an alias
 /// (`r0`, `p412`), and which pull request each alias stands for. Names were checked: letters, digits, `-_.` only.
@@ -267,6 +269,7 @@ fn states_from(data: &Value, index: &[(String, String, String)], reviews: bool) 
                 checks: pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str().map(str::to_string),
                 review: if reviews { review_of(pr) } else { None },
                 mergeable: if reviews { pr["mergeable"].as_str().map(str::to_string) } else { None },
+                head_sha: pr["headRefOid"].as_str().map(str::to_string),
             };
             Some((key.clone(), state))
         })
@@ -848,8 +851,8 @@ mod tests {
         } });
         let states = states_from(&data, &index, true);
         assert_eq!(states.len(), 2);
-        assert_eq!(states["acme/shop#1"], PrState { checks: Some("SUCCESS".into()), review: Some("APPROVED".into()), mergeable: Some("CONFLICTING".into()) });
-        assert_eq!(states["acme/shop#2"], PrState { checks: None, review: Some("NONE".into()), mergeable: Some("UNKNOWN".into()) });
+        assert_eq!(states["acme/shop#1"], PrState { checks: Some("SUCCESS".into()), review: Some("APPROVED".into()), mergeable: Some("CONFLICTING".into()), head_sha: None });
+        assert_eq!(states["acme/shop#2"], PrState { checks: None, review: Some("NONE".into()), mergeable: Some("UNKNOWN".into()), head_sha: None });
     }
 
     #[test]

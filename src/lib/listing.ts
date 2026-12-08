@@ -1,5 +1,6 @@
 // Filtering and ordering the list of pull requests. No imports with `@/`: the tests run with Node alone.
 import type { PrState, PrSummary } from './api.ts'
+import type { LocalStatus } from './localStatus.ts'
 
 /** What the checks (CI) of a pull request say, in four words */
 export type Ci = 'passing' | 'failing' | 'running' | 'none'
@@ -29,10 +30,12 @@ export interface Filters {
   ci: CiFilter
   /** Where they stand (`standingOf`): any of them */
   standings: Standing[]
+  /** Your local statuses (`localStatus.ts`): any of them, on the tabs that have them */
+  statuses: LocalStatus[]
   hideDrafts: boolean
 }
 
-export const NO_FILTERS: Filters = { text: '', repos: [], labels: [], authors: [], ci: 'any', standings: [], hideDrafts: false }
+export const NO_FILTERS: Filters = { text: '', repos: [], labels: [], authors: [], ci: 'any', standings: [], statuses: [], hideDrafts: false }
 
 /** `connector/owner/name#412`: a pull request among all connectors */
 export function prKeyOf(pr: Pick<PrSummary, 'connector' | 'repo' | 'number'>): string {
@@ -69,10 +72,11 @@ export function checksOf(pr: PrSummary, checks: Checks): string | null {
 
 /** How many filters are set */
 export function activeCount(f: Filters): number {
-  return (f.text.trim() ? 1 : 0) + f.repos.length + f.labels.length + f.authors.length + (f.ci !== 'any' ? 1 : 0) + f.standings.length + (f.hideDrafts ? 1 : 0)
+  return (f.text.trim() ? 1 : 0) + f.repos.length + f.labels.length + f.authors.length + (f.ci !== 'any' ? 1 : 0) + f.standings.length + f.statuses.length + (f.hideDrafts ? 1 : 0)
 }
 
-export function filterList(items: PrSummary[], checks: Checks, f: Filters): PrSummary[] {
+/** `status`: each pull request's local status, where the tab has them; without, that filter doesn't apply */
+export function filterList(items: PrSummary[], checks: Checks, f: Filters, status?: (pr: PrSummary) => LocalStatus): PrSummary[] {
   const words = f.text.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return items.filter((pr) => {
     if (f.hideDrafts && pr.draft) return false
@@ -81,6 +85,7 @@ export function filterList(items: PrSummary[], checks: Checks, f: Filters): PrSu
     if (f.labels.length && !f.labels.every((name) => pr.labels.some((l) => l.name === name))) return false
     if (f.ci !== 'any' && ciOf(checksOf(pr, checks)) !== f.ci) return false
     if (f.standings.length && !f.standings.includes(standingOf(pr, checks))) return false
+    if (status && f.statuses.length && !f.statuses.includes(status(pr))) return false
     if (words.length) {
       // Both ways of writing a number: `#412` on GitHub, `!12` on GitLab
       const text = `${pr.repo}#${pr.number} !${pr.number} ${pr.title} ${pr.author ?? ''} ${pr.labels.map((l) => l.name).join(' ')}`.toLowerCase()
