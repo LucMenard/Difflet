@@ -363,6 +363,18 @@ const started = new Map<string, Run>()
 
 const param = (name: string) => new URLSearchParams(globalThis.location?.search ?? '').get(name)
 
+let publishFailedOnce = false
+
+/** The drafts sent with a review go, as on the host */
+function sendDrafts(only: number[]) {
+  const n = drafts.filter((d) => only.includes(d.id)).length
+  for (const id of only) {
+    const at = drafts.findIndex((d) => d.id === id)
+    if (at >= 0) drafts.splice(at, 1)
+  }
+  return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
+}
+
 /** What agents wait on you for: `?requests=none` shows the app with nobody asking */
 const requests = new Map<string, PendingApproval>(
   param('requests') === 'none'
@@ -549,13 +561,20 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       return null
     }
     case 'review_submit': {
-      const only = (args.review as { only: number[] }).only
-      const n = drafts.filter((d) => only.includes(d.id)).length
-      for (const id of only) {
-        const at = drafts.findIndex((d) => d.id === id)
-        if (at >= 0) drafts.splice(at, 1)
+      // As long as GitHub takes, so the dialog's publishing state shows
+      await new Promise((r) => setTimeout(r, 1200))
+      // `?publish=lost`: GitHub doesn't answer, and the review isn't there; `?publish=lost-sent`: it is there anyway.
+      // Once: sending again works
+      const lost = param('publish')
+      if ((lost === 'lost' || lost === 'lost-sent') && !publishFailedOnce) {
+        publishFailedOnce = true
+        throw { kind: 'network', message: 'GitHub did not answer. The review may have been sent anyway: look at the pull request before sending again.' }
       }
-      return { comments: n, textSent: true, verdictSent: true, url: 'https://github.com/acme/shop/pull/412#pullrequestreview-1', failed: null }
+      return sendDrafts((args.review as { only: number[] }).only)
+    }
+    case 'review_check_sent': {
+      await new Promise((r) => setTimeout(r, 800))
+      return param('publish') === 'lost-sent' ? sendDrafts((args.review as { only: number[] }).only) : null
     }
     case 'thread_reply': {
       const thread = detail.threads.find((t) => t.id === args.thread)

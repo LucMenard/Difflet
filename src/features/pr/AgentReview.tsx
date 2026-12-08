@@ -96,7 +96,7 @@ function FindingCard({
             id: 'post',
             group: 'Review',
             name: 'Add to your review',
-            help: withSuggestion ? 'As a comment with its suggested change, sent when you submit' : 'As a comment on its line, sent when you submit',
+            help: withSuggestion ? 'As a comment with its suggested change, published with your review' : 'As a comment on its line, published with your review',
             tone: 'review',
             off: drafted ? 'Already in your review' : outdated ? 'Outdated: the line it was about changed' : undefined,
             run: () => onPost(withSuggestion),
@@ -115,7 +115,7 @@ function FindingCard({
             finding.title,
             (grip) => grip.closest('li'),
           )}
-          title="Drag to explain, post or dismiss"
+          title="Drag to explain, add to your review or dismiss"
           aria-hidden
           className="-ml-2.5 flex h-5 shrink-0 cursor-grab items-center text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
         >
@@ -135,7 +135,7 @@ function FindingCard({
               title={drafted ? 'In your review' : outdated ? 'Outdated: the line it was about changed' : 'Add it to your review as a comment'}
               onClick={() => onPost(withSuggestion)}
             >
-              {drafted ? 'In your review' : 'Post'}
+              {drafted ? 'In your review' : 'Add to review'}
             </Button>
           )}
           {offer && !dismissed && (

@@ -653,6 +653,43 @@ pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verd
     Ok(answer["html_url"].as_str().map(str::to_string))
 }
 
+/// The review in `reviews` (GitHub's list) that is this one: by `login`, on `head_sha`, with this verdict and this
+/// text. Its link, or an empty string when GitHub gives none.
+pub fn matching_review(reviews: &Value, login: &str, head_sha: &str, verdict: Verdict, text: &str) -> Option<String> {
+    let state = match verdict {
+        Verdict::Comment => "COMMENTED",
+        Verdict::RequestChanges => "CHANGES_REQUESTED",
+        Verdict::Approve => "APPROVED",
+    };
+    // GitHub may give the text back with other line endings
+    let norm = |s: &str| s.replace("\r\n", "\n").trim().to_string();
+    let text = norm(text);
+    reviews.as_array()?.iter().rev().find_map(|r| {
+        let same = r["user"]["login"].as_str().is_some_and(|l| l.eq_ignore_ascii_case(login))
+            && r["commit_id"].as_str() == Some(head_sha)
+            && r["state"].as_str() == Some(state)
+            && norm(r["body"].as_str().unwrap_or_default()) == text;
+        same.then(|| r["html_url"].as_str().unwrap_or_default().to_string())
+    })
+}
+
+/// Whether a review like this one is on the pull request already: after a send whose answer was lost, it may be.
+/// Read fresh, never from the cache; the newest reviews are on the last pages.
+pub async fn find_review(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verdict: Verdict, text: &str) -> Result<Option<String>> {
+    const MAX_PAGES: u32 = 10;
+    let mut found = None;
+    for page in 1..=MAX_PAGES {
+        let batch = api.get_fresh(&format!("/repos/{repo}/pulls/{number}/reviews?per_page=100&page={page}")).await?.body;
+        if let Some(url) = matching_review(&batch, &api.connector.login, head_sha, verdict, text) {
+            found = Some(url);
+        }
+        if batch.as_array().is_none_or(|b| b.len() < 100) {
+            break;
+        }
+    }
+    Ok(found)
+}
+
 /// Answers a review thread (REST answers a comment, not a thread: GraphQL does)
 pub async fn reply(api: &Api<'_>, thread: &str, body: &str) -> Result<()> {
     let query = "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { comment { id } } }";
@@ -714,6 +751,26 @@ pub async fn files(api: &Api<'_>, repo: &str, number: u64) -> Result<Vec<PrFile>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_a_review_sent_already_only_when_everything_matches() {
+        let sha = "a".repeat(40);
+        let reviews = json!([
+            { "user": { "login": "Luc" }, "commit_id": sha, "state": "COMMENTED", "body": "Older", "html_url": "u1" },
+            { "user": { "login": "ana" }, "commit_id": sha, "state": "APPROVED", "body": "Looks good", "html_url": "u2" },
+            { "user": { "login": "luc" }, "commit_id": sha, "state": "APPROVED", "body": "Looks good\r\n", "html_url": "u3" },
+            { "user": { "login": "luc" }, "commit_id": "b".repeat(40), "state": "APPROVED", "body": "Elsewhere", "html_url": "u4" },
+        ]);
+        // By login whatever its case, with the text's line endings as GitHub gives them
+        assert_eq!(matching_review(&reviews, "luc", &sha, Verdict::Approve, "Looks good").as_deref(), Some("u3"));
+        assert_eq!(matching_review(&reviews, "luc", &sha, Verdict::Comment, "Older").as_deref(), Some("u1"));
+        // Another verdict, text, commit or person is another review
+        assert_eq!(matching_review(&reviews, "luc", &sha, Verdict::RequestChanges, "Looks good"), None);
+        assert_eq!(matching_review(&reviews, "luc", &sha, Verdict::Approve, "Looks fine"), None);
+        assert_eq!(matching_review(&reviews, "luc", &sha, Verdict::Approve, "Elsewhere"), None);
+        assert_eq!(matching_review(&reviews, "bo", &sha, Verdict::Approve, "Looks good"), None);
+        assert_eq!(matching_review(&json!({ "message": "Not Found" }), "luc", &sha, Verdict::Approve, ""), None);
+    }
 
     #[test]
     fn reads_a_search_into_the_list() {

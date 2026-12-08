@@ -105,7 +105,7 @@ function FindingNote({ id, finding, drafted, draft }: { id: PrId; finding: Findi
       <div className="flex flex-wrap items-center gap-1.5">
         {draft && !drafted && (
           <Button size="xs" disabled={publish.isPending} onClick={() => publish.mutate(draft())} title="Add it to your review as a comment">
-            Publish
+            Add to review
           </Button>
         )}
         <Button size="xs" variant="ghost" onClick={() => explain({ kind: 'finding', finding })}>
