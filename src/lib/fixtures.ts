@@ -93,6 +93,8 @@ const others: PrSummary[] = [
   ),
 )
 let lateAsked = false
+/** The head of #412 once its branch was updated from main */
+let updatedHead: string | null = null
 /** What GitHub says of each when asked: one of each standing in acme/shop */
 const STATES: Record<string, PrState> = {
   'acme/shop#412': { checks: 'FAILURE', review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE' },
@@ -561,9 +563,31 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'pr_detail': {
       // A copy: a reply added to it later must read as a change
       // `?fork=1`: as if it came from a fork
-      if (args.number === 412) return { ...structuredClone(detail), crossRepository: param('fork') === '1' }
+      // `?mine=1`: your own pull request. Once its branch is updated, it is at a new head
+      if (args.number === 412)
+        return { ...structuredClone(detail), crossRepository: param('fork') === '1', author: param('mine') === '1' ? 'luc' : detail.author, headSha: updatedHead ?? detail.headSha }
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
       return { ...detail, ...pr, state: 'OPEN', threads: [], conversation: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
+    }
+    case 'pr_behind': {
+      // `?behind=conflict`: it conflicts with main; `?behind=0`: up to date. GitLab's merge requests rebase only
+      if (args.number !== 412) return { behind: 0, conflicts: false, headSha: SHA, baseRef: 'main', methods: ['merge', 'rebase'] }
+      const gitlab = args.connector === 'c2'
+      return {
+        behind: updatedHead || param('behind') === '0' ? 0 : 3,
+        conflicts: param('behind') === 'conflict',
+        headSha: updatedHead ?? SHA,
+        baseRef: 'main',
+        methods: gitlab ? ['rebase'] : ['merge', 'rebase'],
+      }
+    }
+    case 'pr_update_branch': {
+      // `?update=fail`: the host refuses it; `?update=slow`: still at it when LeafDiff stops waiting
+      await wait(1500)
+      if (param('update') === 'fail') throw { kind: 'forge', message: 'GitHub: merge conflict between base and head' }
+      if (param('update') === 'slow') return { headSha: null }
+      updatedHead = 'f'.repeat(40)
+      return { headSha: updatedHead }
     }
     case 'pr_files':
       // A long pull request, to see that "All files" stays light
