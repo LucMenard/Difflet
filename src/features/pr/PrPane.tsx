@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, ExternalLink, MessageCircleQuestion, PanelLeft, RefreshCw, X } from 'lucide-react'
+import { useCallback, useRef, useState } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
@@ -17,19 +18,13 @@ import { FilesTab } from './FilesTab'
 import { FixSection } from './Fix'
 import { FixContext } from './fixOffer'
 import { ReviewButton } from './ReviewButton'
+import { Reviewers, ReviewPicker, type ReviewersState } from './Reviewers'
 import { StatusMenu } from './StatusMenu'
 import { Conversation } from './Conversation'
 import { UpdateBranch } from './UpdateBranch'
 import { YourReview } from './YourReview'
 import { useFixOfferFor, usePr } from './usePr'
 
-const REVIEW_STATES: Record<string, string> = {
-  APPROVED: 'approved',
-  CHANGES_REQUESTED: 'asked for changes',
-  COMMENTED: 'commented',
-  REQUESTED: 'asked',
-  DISMISSED: 'dismissed',
-}
 
 function Fields({ pr, files }: { pr: PrDetail; files: PrFile[] | undefined }) {
   const checks = pr.checks ? CHECKS[pr.checks] : null
@@ -50,10 +45,6 @@ function Fields({ pr, files }: { pr: PrDetail; files: PrFile[] | undefined }) {
     ],
     ['Into', <span key="into" className="font-mono text-xs">{pr.baseRef}</span>],
     ['Updated', ago(pr.updatedAt)],
-    [
-      'Reviewers',
-      pr.reviewers.length ? pr.reviewers.map((r) => `${r.name} (${REVIEW_STATES[r.state] ?? r.state.toLowerCase()})`).join(', ') : 'None',
-    ],
   ]
   return (
     <dl className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-6 gap-y-2">
@@ -129,6 +120,16 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   const unpick = useApp((s) => s.unpick)
   const side = useLayout((s) => s.side)
   const toggleSide = useLayout((s) => s.toggleSide)
+  // The reviewers' picker, for this pull request only: another one opens with it closed
+  const key = `${id.connector}/${id.repo}#${id.number}`
+  const [reviewers, setReviewers] = useState<ReviewersState & { key: string }>({ key, open: false, line: null })
+  const rv: ReviewersState = reviewers.key === key ? reviewers : { open: false, line: null }
+  const setRv = useCallback((s: ReviewersState) => setReviewers({ ...s, key }), [key])
+  const rvTrigger = useRef<HTMLButtonElement>(null)
+  const closePicker = (line: string | null) => {
+    setRv({ open: false, line })
+    rvTrigger.current?.focus()
+  }
 
   if (detail.isPending) return <Spinner className="m-auto mt-24 size-10" />
   if (detail.error)
@@ -186,6 +187,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
               </span>
             </span>
             <h1 className="text-xl leading-[1.3] font-semibold">{pr.title}</h1>
+            <Reviewers pr={pr} state={rv} set={setRv} trigger={rvTrigger} />
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {state.connected && (
@@ -233,6 +235,11 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
       </header>
       {/* A tab starts at its top (the key), and is a size container: the file list is as tall as what shows of it */}
       <div key={tab} className="min-h-0 flex-1 overflow-y-auto [container-type:size]">
+        {rv.open && pr.state === 'OPEN' && (
+          <div className={cn(column, 'pt-[1.125rem]')}>
+            <ReviewPicker pr={pr} close={() => closePicker(null)} done={closePicker} />
+          </div>
+        )}
         {tab === 'overview' ? (
           <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'enter flex flex-col gap-3.5 py-[1.125rem]')}>
             <Fields pr={pr} files={state.files.data} />
