@@ -252,7 +252,7 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
 
   return (
     <section aria-labelledby="your-review" className="flex flex-wrap items-center gap-2 py-3.5">
-      <h2 id="your-review" className="pl-1.5 text-[13px] font-semibold">
+      <h2 id="your-review" className="pl-1.5 text-[0.8125rem] font-semibold">
         Your review
       </h2>
       <span className="text-sm text-muted-foreground">

@@ -128,7 +128,7 @@ const KIND_STYLES: Record<PatchLine, string> = {
 function Patch({ text }: { text: string }) {
   const kinds = patchKinds(text)
   return (
-    <pre aria-label="The change" tabIndex={0} className="max-h-96 overflow-auto rounded-[10px] border border-transparent bg-background py-2 font-mono text-xs leading-5">
+    <pre aria-label="The change" tabIndex={0} className="max-h-96 overflow-auto rounded-[10px] border border-transparent bg-background py-2 font-mono text-[length:var(--code-size)] leading-[var(--code-line)]">
       {text.split('\n').map((line, i) => (
         <div key={i} className={cn('min-w-max px-3', KIND_STYLES[kinds[i]])}>
           {line || ' '}

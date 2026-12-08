@@ -423,7 +423,7 @@ export const DiffView = memo(function DiffView({
   // The threads of this file that have no line in this diff: left on an older version, or on the file as a whole
   const elsewhere = useMemo(() => threads.filter((t) => t.path === file.path && rowOf(t, rows) < 0), [threads, file.path, rows])
   const above = elsewhere.length > 0 && (
-    <div className="flex flex-col gap-2 border-b bg-background px-4 py-2.5 font-sans" aria-label="Threads on an older version of this file">
+    <div className="flex flex-col gap-2 border-b bg-background px-4 py-2.5 font-sans text-xs leading-[1.375rem]" aria-label="Threads on an older version of this file">
       <span className="text-xs text-muted-foreground">
         {elsewhere.length === 1 ? 'A thread' : `${elsewhere.length} threads`} on a line this diff no longer shows
       </span>
@@ -471,7 +471,7 @@ export const DiffView = memo(function DiffView({
   }
 
   return (
-    <div className="overflow-x-auto font-mono text-xs leading-[22px]">
+    <div className="overflow-x-auto font-mono text-[length:var(--code-size)] leading-[var(--code-line)]">
       {above}
       {rows.map((row, i) => {
         const place = placeOf(row)
@@ -486,8 +486,8 @@ export const DiffView = memo(function DiffView({
         const inSelection = i >= lo && i <= hi
         const cells = (
           <>
-            <span className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground">{row.old ?? ''}</span>
-            <span className="w-10 shrink-0 select-none pr-2 text-right text-muted-foreground">{row.new ?? ''}</span>
+            <span className="w-[6ch] shrink-0 select-none pr-2 text-right text-muted-foreground">{row.old ?? ''}</span>
+            <span className="w-[6ch] shrink-0 select-none pr-2 text-right text-muted-foreground">{row.new ?? ''}</span>
             {interactive && (
               <span className="plus w-4 shrink-0 select-none rounded-sm bg-[var(--run)] text-center font-sans font-semibold text-white" aria-hidden>
                 +
@@ -514,7 +514,7 @@ export const DiffView = memo(function DiffView({
               <div className={cn('flex min-w-max', ROW_BG[row.kind])}>{cells}</div>
             )}
             {(here || i === hi) && (
-              <div className="flex max-w-4xl flex-col gap-2 border-y bg-background px-4 py-2.5 font-sans">
+              <div className="flex max-w-4xl flex-col gap-2 border-y bg-background px-4 py-2.5 font-sans text-xs leading-[1.375rem]">
                 {here?.findings.map((f) => (
                   <FindingNote
                     key={`f${f.id}`}

@@ -146,7 +146,7 @@ function Row({ pr, standing, checks, current, onPick }: { pr: PrSummary; standin
         onClick={onPick}
         aria-current={current ? 'true' : undefined}
         className={cn(
-          'flex min-h-[46px] w-full flex-col gap-1 rounded-[12px] py-1.5 pr-2.5 pl-3 text-left text-[13px] transition-colors hover:bg-accent',
+          'flex min-h-[2.875rem] w-full flex-col gap-1 rounded-[12px] py-1.5 pr-2.5 pl-3 text-left text-[0.8125rem] transition-colors hover:bg-accent',
           current && 'bg-muted shadow-[inset_0_0_0_1px_var(--line)] hover:bg-muted',
         )}
       >
@@ -222,11 +222,11 @@ function RepoHeader({
         aria-controls={folded ? undefined : listId}
         aria-label={name}
         onClick={onToggle}
-        className={cn('flex min-h-10 w-full flex-col gap-1.5 rounded-[12px] px-2.5 py-1.5 text-left text-[13px] transition-colors hover:bg-accent', folded && current && 'bg-accent')}
+        className={cn('flex min-h-10 w-full flex-col gap-1.5 rounded-[12px] px-2.5 py-1.5 text-left text-[0.8125rem] transition-colors hover:bg-accent', folded && current && 'bg-accent')}
       >
         <span className="flex items-center gap-2">
           <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform duration-300', !folded && 'rotate-90')} aria-hidden />
-          <Folder className="size-[15px] shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden />
+          <Folder className="size-[0.9375rem] shrink-0 text-muted-foreground" strokeWidth={1.8} aria-hidden />
           <span className="min-w-0 truncate font-semibold" title={group.repo}>
             {group.repo}
           </span>
@@ -237,7 +237,7 @@ function RepoHeader({
           </span>
         </span>
         {(known.length > 0 || cis.length > 0) && (
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[46px] text-[0.7rem] leading-4 font-normal text-muted-foreground tabular-nums">
+          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pl-[2.875rem] text-[0.7rem] leading-4 font-normal text-muted-foreground tabular-nums">
             {known.map((s) => {
               const Icon = STANDING[s].icon
               return (
@@ -264,11 +264,11 @@ function RepoHeader({
           </span>
         )}
         {waiting ? (
-          <span className="pl-[46px]">
+          <span className="pl-[2.875rem]">
             <span className="block h-[3px] animate-pulse rounded-full bg-muted-foreground/25" title="The state of its pull requests is being read" data-bar="waiting" />
           </span>
         ) : known.length > 0 ? (
-          <span className="pl-[46px]">
+          <span className="pl-[2.875rem]">
             <span className="flex h-[3px] gap-0.5 overflow-hidden rounded-full" title={standsSaid} data-bar={standsSaid}>
               {stands.map((s) => (
                 <span key={s} className="min-w-1" style={{ flexGrow: counts[s], background: STANDING[s].bar ?? STANDING[s].color }} />
@@ -433,7 +433,7 @@ function Card({ pr, standing, checks, onPick }: { pr: PrSummary; standing: Stand
             {ago(pr.updatedAt)}
           </span>
         </span>
-        <span className="text-[13px] leading-[1.35] font-semibold">{pr.title}</span>
+        <span className="text-[0.8125rem] leading-[1.35] font-semibold">{pr.title}</span>
         <span className="truncate text-xs text-muted-foreground">{pr.author ?? 'unknown'}</span>
         {pr.labels.length > 0 && (
           <span className="flex flex-wrap items-center gap-1">
@@ -468,12 +468,12 @@ function Board({
   const lanes = laneList(shown, checks)
   return (
     <div className="min-h-0 flex-1 overflow-auto px-0.5 pb-0.5">
-      <div className="grid min-w-[880px] items-start gap-2.5 pt-1" style={{ gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` }}>
+      <div className="grid min-w-[55rem] items-start gap-2.5 pt-1" style={{ gridTemplateColumns: `repeat(${lanes.length}, minmax(0, 1fr))` }}>
         {lanes.map((lane) => {
           const groups = groupList(lane.items, checks)
           return (
             <section key={lane.id} aria-label={`${lane.label}: ${lane.items.length}`} className="flex flex-col gap-1 rounded-[16px] bg-muted p-2.5">
-              <h2 className="flex items-center gap-2 px-1.5 pt-0.5 pb-1.5 text-[13px] font-semibold" title={lane.help}>
+              <h2 className="flex items-center gap-2 px-1.5 pt-0.5 pb-1.5 text-[0.8125rem] font-semibold" title={lane.help}>
                 <span className="size-2 rounded-full" style={{ background: LANE_TONE[lane.id] }} aria-hidden />
                 {lane.label}
                 <span className="ml-auto font-medium text-muted-foreground tabular-nums">{lane.items.length}</span>
@@ -488,10 +488,10 @@ function Board({
                       aria-expanded={!isFolded}
                       aria-controls={isFolded ? undefined : listId}
                       onClick={() => setFolded([g.key], !isFolded)}
-                      className="flex min-h-[30px] w-full items-center gap-1.5 rounded-[8px] px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
+                      className="flex min-h-[1.875rem] w-full items-center gap-1.5 rounded-[8px] px-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent"
                     >
                       <ChevronRight className={cn('size-3 shrink-0 transition-transform duration-300', !isFolded && 'rotate-90')} aria-hidden />
-                      <Folder className="size-[13px] shrink-0" strokeWidth={1.8} aria-hidden />
+                      <Folder className="size-[0.8125rem] shrink-0" strokeWidth={1.8} aria-hidden />
                       <span className="min-w-0 flex-1 truncate font-semibold" title={g.repo}>
                         {g.repo}
                       </span>

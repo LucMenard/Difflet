@@ -12,6 +12,7 @@ import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/l
 import { openLink } from '@/lib/links'
 import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
 import { useApp } from '@/lib/store'
+import { CODE_SIZES, setCodeSize, setTextSize, TEXT_SIZES, useCodeSize, useTextSize, type CodeSize } from '@/lib/textSize'
 import { setTheme, useTheme, type ThemePreference } from '@/lib/theme'
 import { useLayout } from '@/lib/layout'
 import { cn } from '@/lib/utils'
@@ -433,7 +434,7 @@ function Row({ label, hint, children }: { label: string; hint: string; children:
   return (
     <div className="flex min-h-12 items-center gap-3 rounded-[12px] bg-muted px-3 py-1.5">
       <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="text-[13px] font-semibold">{label}</span>
+        <span className="text-[0.8125rem] font-semibold">{label}</span>
         <span className="text-xs text-muted-foreground">{hint}</span>
       </div>
       {children}
@@ -452,7 +453,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
           role="radio"
           aria-checked={value === v}
           onClick={() => onChange(v)}
-          className={cn('h-8 rounded-[9px] px-3.5 text-[13px] font-semibold text-muted-foreground', value === v && 'bg-muted text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]')}
+          className={cn('h-8 rounded-[9px] px-3.5 text-[0.8125rem] font-semibold text-muted-foreground', value === v && 'bg-muted text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]')}
         >
           {text}
         </button>
@@ -463,13 +464,15 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 
 function Appearance() {
   const theme = useTheme()
+  const textSize = useTextSize()
+  const codeSize = useCodeSize()
   const closedView = useLayout((s) => s.closedView)
   const setClosedView = useLayout((s) => s.setClosedView)
   const diffMode = useLayout((s) => s.diffMode)
   const setDiffMode = useLayout((s) => s.setDiffMode)
   return (
     <div className="flex flex-col gap-2.5">
-      <p className="text-[13px] leading-[1.55] text-muted-foreground">How LeafDiff looks and opens on this computer.</p>
+      <p className="text-[0.8125rem] leading-[1.55] text-muted-foreground">How LeafDiff looks and opens on this computer.</p>
       <Row label="Theme" hint="Dark, light, or as Windows is set">
         <Choice<ThemePreference>
           label="Theme"
@@ -480,6 +483,17 @@ function Appearance() {
             ['dark', 'Dark'],
           ]}
           onChange={setTheme}
+        />
+      </Row>
+      <Row label="Text size" hint="Everything in the app: lists, comments, buttons. Ctrl + and Ctrl − from anywhere">
+        <Choice label="Text size" value={textSize} options={TEXT_SIZES} onChange={setTextSize} />
+      </Row>
+      <Row label="Code size" hint="Diff lines and file paths, in pixels">
+        <Choice
+          label="Code size"
+          value={String(codeSize)}
+          options={CODE_SIZES.map((n) => [String(n), String(n)])}
+          onChange={(v) => setCodeSize(Number(v) as CodeSize)}
         />
       </Row>
       <Row label="When no pull request is open" hint="What Reviews shows">
@@ -523,7 +537,7 @@ export function SettingsDialog() {
       <div role="dialog" aria-modal="true" aria-labelledby="settings-title" className="pop flex h-[40rem] max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-[22px] bg-card shadow-float">
         {/* The V3 settings card: its sections on a tinted side, the section on the panel */}
         <div className="flex min-h-0 flex-1">
-          <nav aria-label="Settings sections" className="flex w-[200px] shrink-0 flex-col gap-0.5 bg-[color-mix(in_srgb,var(--raise)_60%,var(--panel))] px-2.5 py-5">
+          <nav aria-label="Settings sections" className="flex w-[12.5rem] shrink-0 flex-col gap-0.5 bg-[color-mix(in_srgb,var(--raise)_60%,var(--panel))] px-2.5 py-5">
             <h2 id="settings-title" className="px-2.5 pb-3 text-base font-semibold">
               Settings
             </h2>
@@ -534,7 +548,7 @@ export function SettingsDialog() {
                 aria-current={section === id ? 'page' : undefined}
                 onClick={() => openSettings(id)}
                 className={cn(
-                  'flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-left text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent',
+                  'flex h-9 items-center gap-2 rounded-[10px] px-2.5 text-left text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:bg-accent',
                   section === id && 'bg-card font-semibold text-foreground shadow-[inset_0_0_0_1px_var(--line)] hover:bg-card',
                 )}
               >
@@ -542,7 +556,7 @@ export function SettingsDialog() {
               </button>
             ))}
           </nav>
-          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-[22px] pt-5 pb-[22px]">
+          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-[1.375rem] pt-5 pb-[1.375rem]">
             <div className="flex items-center gap-2.5">
               <h3 className="flex-1 text-base font-semibold">{SECTIONS.find((s) => s.id === section)?.label}</h3>
               <Button variant="ghost" size="icon" aria-label="Close settings" onClick={close}>

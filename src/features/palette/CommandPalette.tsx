@@ -125,7 +125,7 @@ function PaletteUI({ groups, onClose }: { groups: Group[]; onClose: () => void }
 
   return (
     <div className="fade fixed inset-0 top-[var(--chrome)] z-50 flex items-start justify-center bg-scrim px-4 pt-10" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label="Command palette" className="pop flex max-h-[70vh] w-full max-w-[600px] flex-col overflow-hidden rounded-[22px] bg-popover p-2.5 shadow-float">
+      <div role="dialog" aria-modal="true" aria-label="Command palette" className="pop flex max-h-[70vh] w-full max-w-[37.5rem] flex-col overflow-hidden rounded-[22px] bg-popover p-2.5 shadow-float">
         <div className="flex h-12 shrink-0 items-center gap-3 rounded-[14px] bg-muted px-3">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           <input

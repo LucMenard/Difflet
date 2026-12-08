@@ -34,7 +34,7 @@ export function RequestCard({ a, onOpen }: { a: PendingApproval; onOpen?: (a: Pe
           {titleOf(a)[0]}
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <span className="text-[13px] font-semibold">{titleOf(a)}</span>
+          <span className="text-[0.8125rem] font-semibold">{titleOf(a)}</span>
           {onOpen ? (
             <button
               type="button"
@@ -52,7 +52,7 @@ export function RequestCard({ a, onOpen }: { a: PendingApproval; onOpen?: (a: Pe
         </div>
       </div>
       {held ? (
-        <div className="flex items-center gap-2 pl-[38px] text-[13px]">
+        <div className="flex items-center gap-2 pl-[2.375rem] text-[0.8125rem]">
           <span className={cn('min-w-0 flex-1 font-semibold', held.decision === 'reject' ? 'text-t-f' : 'text-t-d')}>
             {held.decision === 'approve' ? 'Allowed once. Sending it on…' : 'Denied. Telling the agent…'}
           </span>
@@ -60,18 +60,18 @@ export function RequestCard({ a, onOpen }: { a: PendingApproval; onOpen?: (a: Pe
             type="button"
             disabled={undo.isPending}
             onClick={() => undo.mutate()}
-            className="h-8 rounded-[9px] px-3 text-[13px] font-medium text-muted-foreground transition-colors hover:bg-accent"
+            className="h-8 rounded-[9px] px-3 text-[0.8125rem] font-medium text-muted-foreground transition-colors hover:bg-accent"
           >
             Undo
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-1.5 pl-[38px]">
+        <div className="flex flex-wrap gap-1.5 pl-[2.375rem]">
           <button
             type="button"
             disabled={decide.isPending}
             onClick={() => decide.mutate(true)}
-            className="h-8 rounded-[9px] bg-primary px-3 text-[13px] font-semibold whitespace-nowrap text-primary-foreground disabled:opacity-60"
+            className="h-8 rounded-[9px] bg-primary px-3 text-[0.8125rem] font-semibold whitespace-nowrap text-primary-foreground disabled:opacity-60"
           >
             Allow once
           </button>
@@ -79,13 +79,13 @@ export function RequestCard({ a, onOpen }: { a: PendingApproval; onOpen?: (a: Pe
             type="button"
             disabled={decide.isPending}
             onClick={() => decide.mutate(false)}
-            className="h-8 rounded-[9px] px-3 text-[13px] font-medium whitespace-nowrap text-t-f transition-colors hover:bg-accent disabled:opacity-60"
+            className="h-8 rounded-[9px] px-3 text-[0.8125rem] font-medium whitespace-nowrap text-t-f transition-colors hover:bg-accent disabled:opacity-60"
           >
             Deny
           </button>
         </div>
       )}
-      {error && <span role="alert" className="pl-[38px] text-xs text-t-f">{error.message}</span>}
+      {error && <span role="alert" className="pl-[2.375rem] text-xs text-t-f">{error.message}</span>}
     </li>
   )
 }
@@ -100,7 +100,7 @@ export function PrRequests({ id }: { id: PrId }) {
   if (mine.length === 0) return null
   return (
     <section aria-label="Agent requests" className="flex flex-col gap-2">
-      <h2 className="text-[13px] font-semibold">{waiting(mine).length > 0 ? 'An agent is paused until you answer' : 'Answered'}</h2>
+      <h2 className="text-[0.8125rem] font-semibold">{waiting(mine).length > 0 ? 'An agent is paused until you answer' : 'Answered'}</h2>
       <ul className="flex flex-col gap-2.5">
         {mine.map((a) => (
           <RequestCard key={a.id} a={a} />
@@ -147,11 +147,11 @@ export function Requests() {
         title="Agent requests"
         onClick={() => setOpen(!open)}
         className={cn(
-          'flex h-10 items-center gap-2 rounded-[12px] px-3 text-[13px] font-medium transition-colors hover:bg-accent',
+          'flex h-10 items-center gap-2 rounded-[12px] px-3 text-[0.8125rem] font-medium transition-colors hover:bg-accent',
           open || count > 0 ? 'text-foreground' : 'text-muted-foreground',
         )}
       >
-        <ShieldCheck className="size-[17px]" aria-hidden />
+        <ShieldCheck className="size-[1.0625rem]" aria-hidden />
         Requests
         {count > 0 && <span className="rounded-full bg-t-w px-1.5 text-xs font-semibold text-background">{count}</span>}
       </button>
@@ -161,7 +161,7 @@ export function Requests() {
           <div
             role="dialog"
             aria-label="Agent requests"
-            className="pop fixed top-[80px] right-3.5 z-40 flex max-h-[calc(100vh-100px)] w-[440px] max-w-[calc(100%-28px)] flex-col gap-2.5 overflow-y-auto rounded-[20px] bg-card p-4 shadow-[var(--shadow),0_0_0_1px_var(--line)]"
+            className="pop fixed top-[5rem] right-3.5 z-40 flex max-h-[calc(100vh-100px)] w-[27.5rem] max-w-[calc(100%-28px)] flex-col gap-2.5 overflow-y-auto rounded-[20px] bg-card p-4 shadow-[var(--shadow),0_0_0_1px_var(--line)]"
           >
             <div className="flex flex-col gap-0.5 px-0.5 pb-1">
               <h2 className="text-base font-semibold">Agent requests</h2>
@@ -170,7 +170,7 @@ export function Requests() {
               </span>
             </div>
             {approvals.length === 0 ? (
-              <span className="px-1 py-4 text-[13px] text-muted-foreground">No agent is waiting on you.</span>
+              <span className="px-1 py-4 text-[0.8125rem] text-muted-foreground">No agent is waiting on you.</span>
             ) : (
               <ul className="flex flex-col gap-2.5">
                 {approvals.map((a) => (

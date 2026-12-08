@@ -154,19 +154,19 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   ]
 
   // The Overview reads as a column; Files takes the width, for long lines and several panels
-  const column = cn('mx-auto w-full px-[22px]', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')
+  const column = cn('mx-auto w-full px-[1.375rem]', tab === 'files' ? 'max-w-none' : 'max-w-[60rem]')
   const pill = standingPill(pr)
 
   return (
     // The header and Your review stay in place: only the tab between them scrolls
     <div className="flex h-full flex-col">
-      <header className={cn(column, 'flex shrink-0 flex-col gap-[18px] pt-[22px]')}>
+      <header className={cn(column, 'flex shrink-0 flex-col gap-[1.125rem] pt-[1.375rem]')}>
         <div className="flex flex-wrap items-start gap-2">
           <Button variant="ghost" size="icon-lg" aria-pressed={side} aria-label="Show or hide the list of reviews" title="Show or hide the list (Ctrl B)" onClick={toggleSide}>
-            <PanelLeft className="size-[18px]" strokeWidth={1.8} />
+            <PanelLeft className="size-[1.125rem]" strokeWidth={1.8} />
           </Button>
           <div className="flex min-w-[16rem] flex-1 basis-[16rem] flex-col gap-1.5 pl-1">
-            <span className="flex min-w-0 flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
+            <span className="flex min-w-0 flex-wrap items-center gap-2 text-[0.8125rem] text-muted-foreground">
               <span className="font-mono">
                 {pr.repo}
                 {pr.url.includes('/merge_requests/') ? '!' : '#'}
@@ -216,7 +216,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
                 aria-controls={`panel-${t.id}`}
                 onClick={() => setTab(t.id)}
                 className={cn(
-                  'flex h-9 items-center gap-2 rounded-[10px] px-4 text-[13px] font-semibold text-muted-foreground transition-colors hover:text-foreground',
+                  'flex h-9 items-center gap-2 rounded-[10px] px-4 text-[0.8125rem] font-semibold text-muted-foreground transition-colors hover:text-foreground',
                   tab === t.id && 'bg-card text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]',
                 )}
               >
@@ -231,7 +231,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
       {/* A tab starts at its top (the key), and is a size container: the file list is as tall as what shows of it */}
       <div key={tab} className="min-h-0 flex-1 overflow-y-auto [container-type:size]">
         {tab === 'overview' ? (
-          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'enter flex flex-col gap-3.5 py-[18px]')}>
+          <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'enter flex flex-col gap-3.5 py-[1.125rem]')}>
             <Fields pr={pr} files={state.files.data} />
             {pr.warnings.length > 0 && (
               <p className="rounded-[12px] bg-muted px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
@@ -244,7 +244,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
             <Conversation id={id} pr={pr} runs={state.connected ? (state.runs.data ?? []) : []} />
           </div>
         ) : (
-          <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" className={cn(column, 'enter py-[18px]')}>
+          <div role="tabpanel" id="panel-files" aria-labelledby="tab-files" className={cn(column, 'enter py-[1.125rem]')}>
             <FilesTab state={state} pr={pr} />
           </div>
         )}

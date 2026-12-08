@@ -3,9 +3,11 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { initTextSize } from './lib/textSize.ts'
 import { initTheme } from './lib/theme.ts'
 
 initTheme()
+initTextSize()
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -51,7 +51,7 @@ function Target({ target, on, setHover, onDrop }: { target: DropTarget; on: bool
             }
       }
       className={cn(
-        'box-border flex min-h-[76px] min-w-0 flex-col justify-center gap-1 rounded-xl border px-3.5 py-2.5 transition-[background,border-color,box-shadow,transform] duration-200',
+        'box-border flex min-h-[4.75rem] min-w-0 flex-col justify-center gap-1 rounded-xl border px-3.5 py-2.5 transition-[background,border-color,box-shadow,transform] duration-200',
         off && 'border-dashed opacity-50',
       )}
       style={{
@@ -62,7 +62,7 @@ function Target({ target, on, setHover, onDrop }: { target: DropTarget; on: bool
       }}
     >
       {/* No pointer events on the content, or hovering it fires dragleave on the target */}
-      <span className="pointer-events-none flex min-w-0 items-center gap-2 text-[13px] font-semibold uppercase">
+      <span className="pointer-events-none flex min-w-0 items-center gap-2 text-[0.8125rem] font-semibold uppercase">
         <span className="size-2.5 shrink-0 rounded-full" style={{ background: colors.glow }} />
         <span className="truncate">{target.name}</span>
       </span>
@@ -188,7 +188,7 @@ function Shown({ drag }: { drag: Dragged }) {
     >
       <div className="flex flex-col items-center gap-1 pt-2 text-center">
         <div className="max-w-full truncate text-lg font-bold">Drop {title} on…</div>
-        <div className="max-w-xl truncate text-[13px] text-overlay-muted">{subtitle}</div>
+        <div className="max-w-xl truncate text-[0.8125rem] text-overlay-muted">{subtitle}</div>
       </div>
       {groups.map((g) => (
         <div key={g.label} className="mx-auto flex w-full max-w-4xl flex-col gap-2">
@@ -197,7 +197,7 @@ function Shown({ drag }: { drag: Dragged }) {
             {g.label}
           </div>
           {g.note && <p className="text-xs text-overlay-muted">{g.note}</p>}
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2.5">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(12.5rem,1fr))] gap-2.5">
             {g.targets.map((t) => (
               <Target
                 key={t.id}
