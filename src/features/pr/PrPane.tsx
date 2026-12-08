@@ -18,6 +18,7 @@ import { FixSection } from './Fix'
 import { FixContext } from './fixOffer'
 import { ReviewButton } from './ReviewButton'
 import { Conversation } from './Conversation'
+import { UpdateBranch } from './UpdateBranch'
 import { YourReview } from './YourReview'
 import { useFixOfferFor, usePr } from './usePr'
 
@@ -233,6 +234,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
         {tab === 'overview' ? (
           <div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview" className={cn(column, 'enter flex flex-col gap-3.5 py-[1.125rem]')}>
             <Fields pr={pr} files={state.files.data} />
+            <UpdateBranch key={`${pr.connector}/${pr.repo}#${pr.number}`} state={state} pr={pr} />
             {pr.warnings.length > 0 && (
               <p className="rounded-[12px] bg-muted px-3 py-2 text-xs text-muted-foreground">The host didn't give everything: {pr.warnings.join('; ')}</p>
             )}

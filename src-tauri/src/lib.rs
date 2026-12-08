@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod branch;
 mod carry_over;
 mod checkout;
 mod db;
@@ -58,6 +59,8 @@ pub fn run() {
             forge::pr_checks,
             forge::pr_detail,
             forge::pr_files,
+            branch::pr_behind,
+            branch::pr_update_branch,
             review::drafts_list,
             review::draft_add,
             review::draft_update,

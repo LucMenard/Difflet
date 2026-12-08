@@ -129,6 +129,11 @@ export function usePrDetail(id: PrId) {
   return useQuery({ queryKey: ['pr', ...prKey(id)], queryFn: () => api.prDetail(id), refetchInterval: 60_000 })
 }
 
+/** How far behind its target the pull request is: asked again when its head moves */
+export function useBehind(id: PrId, headSha: string | undefined, enabled: boolean) {
+  return useQuery({ queryKey: ['behind', ...prKey(id), headSha], queryFn: () => api.prBehind(id), enabled: enabled && !!headSha, refetchInterval: 120_000, retry: false })
+}
+
 export function usePrFiles(id: PrId) {
   return useQuery({ queryKey: ['files', ...prKey(id)], queryFn: () => api.prFiles(id), refetchInterval: 60_000 })
 }

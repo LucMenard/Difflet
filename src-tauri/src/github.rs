@@ -594,7 +594,7 @@ fn conversation_of(pr: &Value) -> Vec<Note> {
 
 /// A GraphQL query: its `data`, and the errors GitHub gave next to it (a field the token may not read comes back as
 /// null with an error, the rest of the answer being fine).
-async fn graphql(api: &Api<'_>, query: &str, variables: Value) -> Result<(Value, Vec<String>)> {
+pub(crate) async fn graphql(api: &Api<'_>, query: &str, variables: Value) -> Result<(Value, Vec<String>)> {
     let body = json!({ "query": query, "variables": variables });
     let value = api.send(Method::POST, &api.connector.graphql(), Some(&body)).await?.body;
     let errors = value["errors"].as_array().map(|list| list.iter().filter_map(|e| e["message"].as_str().map(str::to_string)).collect()).unwrap_or_default();
