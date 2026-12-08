@@ -122,6 +122,17 @@ const MIGRATIONS: &[&str] = &[
         published_at    TEXT
     );
     "#,
+    // 8: a change asked to be pushed when its agent is done (Ask for a change, on the pull request's branch): where
+    // it goes, whether the pull request is yours, and how the push went
+    r#"
+    ALTER TABLE fixes ADD COLUMN push_when_done INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE fixes ADD COLUMN connector TEXT;
+    ALTER TABLE fixes ADD COLUMN repo TEXT;
+    ALTER TABLE fixes ADD COLUMN number INTEGER;
+    ALTER TABLE fixes ADD COLUMN mine INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE fixes ADD COLUMN push_note TEXT;
+    ALTER TABLE fixes ADD COLUMN pushed_sha TEXT;
+    "#,
 ];
 
 /// The settings the interface may read and write
@@ -322,9 +333,23 @@ impl Db {
     /// The fix going on or waiting on a pull request
     pub fn fix(&self, pr_key: &str) -> Result<Option<Fix>> {
         self.with(|c| {
-            c.query_row("SELECT run_id, base_sha, item, title, at FROM fixes WHERE pr_key = ?1", [pr_key], |r| {
-                Ok(Fix { run_id: r.get(0)?, base_sha: r.get(1)?, item: r.get(2)?, title: r.get(3)?, at: r.get(4)? })
-            })
+            c.query_row(
+                "SELECT run_id, base_sha, item, title, at, push_when_done, mine, push_note, pushed_sha FROM fixes WHERE pr_key = ?1",
+                [pr_key],
+                |r| {
+                    Ok(Fix {
+                        run_id: r.get(0)?,
+                        base_sha: r.get(1)?,
+                        item: r.get(2)?,
+                        title: r.get(3)?,
+                        at: r.get(4)?,
+                        push_when_done: r.get(5)?,
+                        mine: r.get(6)?,
+                        push_note: r.get(7)?,
+                        pushed_sha: r.get(8)?,
+                    })
+                },
+            )
             .optional()
         })
     }
@@ -338,6 +363,39 @@ impl Db {
                 params![pr_key, run_id, base_sha, item, title],
             )
             .map(drop)
+        })
+    }
+
+    /// Whether LeafDiff pushes the fix itself once its agent is done, to that pull request; a new run starts clean
+    pub fn set_fix_push(&self, pr_key: &str, push: Option<(&str, &str, u64, bool)>) -> Result<()> {
+        self.with(|c| {
+            let (connector, repo, number, mine) = match push {
+                Some((connector, repo, number, mine)) => (Some(connector), Some(repo), Some(number as i64), mine),
+                None => (None, None, None, false),
+            };
+            c.execute(
+                "UPDATE fixes SET push_when_done = ?2, connector = ?3, repo = ?4, number = ?5, mine = ?6, push_note = NULL, pushed_sha = NULL WHERE pr_key = ?1",
+                params![pr_key, push.is_some(), connector, repo, number, mine],
+            )
+            .map(drop)
+        })
+    }
+
+    /// How the automatic push went: why it didn't happen, or the commit it pushed
+    pub fn set_fix_pushed(&self, pr_key: &str, note: Option<&str>, sha: Option<&str>) -> Result<()> {
+        self.with(|c| c.execute("UPDATE fixes SET push_note = ?2, pushed_sha = ?3 WHERE pr_key = ?1", params![pr_key, note, sha]).map(drop))
+    }
+
+    /// The changes to push by themselves whose agent is done, with how its run ended
+    pub fn fixes_to_push(&self) -> Result<Vec<ToPush>> {
+        self.with(|c| {
+            let mut stmt = c.prepare(
+                "SELECT f.pr_key, f.connector, f.repo, f.number, r.state FROM fixes f JOIN runs r ON r.run_id = f.run_id
+                 WHERE f.push_when_done = 1 AND f.push_note IS NULL AND f.pushed_sha IS NULL AND f.connector IS NOT NULL
+                   AND r.state IS NOT NULL AND r.state NOT IN ('running', 'waiting')",
+            )?;
+            stmt.query_map([], |r| Ok(ToPush { pr_key: r.get(0)?, connector: r.get(1)?, repo: r.get(2)?, number: r.get::<_, i64>(3)? as u64, state: r.get(4)? }))?
+                .collect()
         })
     }
 
@@ -451,6 +509,24 @@ pub struct Fix {
     pub item: String,
     pub title: String,
     pub at: String,
+    /// LeafDiff pushes the change itself once the agent is done
+    pub push_when_done: bool,
+    /// The pull request is yours: an automatic push then follows new commits on its branch
+    pub mine: bool,
+    /// Why the automatic push didn't happen: the change stays here, to push or discard by hand
+    pub push_note: Option<String>,
+    /// The commit the automatic push made
+    pub pushed_sha: Option<String>,
+}
+
+/// A change to push now that its agent is done: its pull request, and how its run ended
+#[derive(Debug, PartialEq)]
+pub struct ToPush {
+    pub pr_key: String,
+    pub connector: String,
+    pub repo: String,
+    pub number: u64,
+    pub state: String,
 }
 
 #[derive(Serialize, Debug, PartialEq)]

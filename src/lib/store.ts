@@ -38,6 +38,10 @@ interface AppState {
   fixStarting: string | null
   /** The fix just pushed on the pull request shown: said until closed, or until you leave it */
   fixPushed: { key: string; sha: string; branch: string } | null
+  /** The Ask for a change dialog, open on that pull request; `again`: another change on the one waiting */
+  askingChange: { key: string; again: boolean } | null
+  /** The file open in the Files tab, which a change can be kept to */
+  viewingFile: string | null
   settingsOpen: boolean
   settingsSection: 'accounts' | 'repositories' | 'reviews' | 'reviewers' | 'appearance' | 'colours' | 'updates'
   pick: (picked: Picked) => void
@@ -56,6 +60,8 @@ interface AppState {
   takeReview: (id: PrId) => string | null
   setFixStarting: (id: PrId | null) => void
   setFixPushed: (pushed: { id: PrId; sha: string; branch: string } | null) => void
+  askChange: (id: PrId | null, again?: boolean) => void
+  setViewingFile: (path: string | null) => void
   openSettings: (section?: AppState['settingsSection']) => void
   closeSettings: () => void
 }
@@ -71,11 +77,13 @@ export const useApp = create<AppState>((set, get) => ({
   reviewRequest: null,
   fixStarting: null,
   fixPushed: null,
+  askingChange: null,
+  viewingFile: null,
   settingsOpen: false,
   settingsSection: 'accounts',
   // A review asked for another pull request is forgotten: it must not start when you come back to it
-  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null, reviewRequest: null, fixPushed: null }),
-  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null, reviewRequest: null, fixPushed: null }),
+  pick: (picked) => set({ picked, explaining: null, tab: 'overview', focus: null, submitting: null, reviewRequest: null, fixPushed: null, askingChange: null, viewingFile: null }),
+  unpick: () => set({ picked: null, explaining: null, focus: null, submitting: null, reviewRequest: null, fixPushed: null, askingChange: null, viewingFile: null }),
   setTab: (tab) => set({ tab }),
   showInDiff: (path, line, side = 'new') => set({ tab: 'files', focus: { path, line, side } }),
   clearFocus: () => set({ focus: null }),
@@ -93,6 +101,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
   setFixStarting: (id) => set({ fixStarting: id ? keyOf(id) : null }),
   setFixPushed: (pushed) => set({ fixPushed: pushed ? { key: keyOf(pushed.id), sha: pushed.sha, branch: pushed.branch } : null }),
+  askChange: (id, again = false) => set({ askingChange: id ? { key: keyOf(id), again } : null, paletteOpen: false }),
+  setViewingFile: (viewingFile) => set((s) => (s.viewingFile === viewingFile ? s : { viewingFile })),
   openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection, paletteOpen: false })),
   closeSettings: () => set({ settingsOpen: false }),
 }))

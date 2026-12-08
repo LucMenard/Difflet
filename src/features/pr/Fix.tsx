@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import { useEffect, useRef, useState } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
-import { api, messageOf, type Fix, type FixChange, type PrDetail, type Run } from '@/lib/api'
+import { api, inTauri, messageOf, type Fix, type FixChange, type PrDetail, type Run } from '@/lib/api'
 import { keyOf } from '@/lib/drag'
+import { isChange } from '@/lib/askChange'
 import { commitMessageFor, patchKinds, type PatchLine } from '@/lib/fixing'
 import { isActive, prKey, useFixChange } from '@/lib/queries'
 import { JOB_COLORS, lastOutput, stepsOf } from '@/lib/runs'
@@ -180,7 +182,8 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
   const active = isActive(run)
   const ended = !active && !reading && !unread
   const change = useFixChange(state.id, ended, `${fix.at}:${run?.id ?? 'none'}:${run?.state ?? ''}`)
-  const [message, setMessage] = useState(() => commitMessageFor(fix.title))
+  // A change is committed under its own words, as when it is pushed by itself; a fix says what it fixes
+  const [message, setMessage] = useState(() => (isChange(fix.item) ? fix.title.replace(/\s+/g, ' ').trim() || 'Change asked in LeafDiff' : commitMessageFor(fix.title)))
   // What you were asked to confirm; a push is confirmed for the change shown then, and no other
   const [asked, setConfirming] = useState<{ what: 'push'; mark: string } | { what: 'discard' } | null>(null)
   const confirming = asked?.what === 'push' && asked.mark !== change.data?.mark ? null : (asked?.what ?? null)
@@ -194,6 +197,35 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
   const again = () => {
     for (const what of ['fix', 'fix-change', 'runs', 'pr', 'files']) void queryClient.invalidateQueries({ queryKey: [what, ...prKey(state.id)] })
   }
+  const change_ = isChange(fix.item)
+  // To push by itself, now that its agent is done: LeafDiff's look at the runs pushes it, or says why it didn't; asked
+  // here every few seconds for a minute, then left to the app's own look
+  const toPush = fix.pushWhenDone && ended && !!run && !fix.pushNote && !fix.pushedSha
+  const [gaveUp, setGaveUp] = useState(false)
+  // Only a run that passed is pushed: after a minute without an answer the change shows as it is, to read or discard
+  const pushing = toPush && run?.state === 'passed' && !gaveUp
+  useEffect(() => {
+    if (!toPush || gaveUp) return
+    let gone = false
+    const look = () =>
+      api
+        .runsRefresh()
+        .catch(() => false)
+        .then(() => {
+          if (!gone) again()
+        })
+    void look()
+    const t = setInterval(look, 5000)
+    const stop = setTimeout(() => setGaveUp(true), 60_000)
+    return () => {
+      gone = true
+      clearInterval(t)
+      clearTimeout(stop)
+    }
+    // `again` only invalidates queries
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [toPush, gaveUp])
+  const close = useMutation({ mutationFn: () => api.fixClose(state.id), onSettled: again })
   const push = useMutation({
     mutationFn: (mark: string) => api.fixPush(state.id, message, mark),
     onSuccess: (pushed) => useApp.getState().setFixPushed({ id: state.id, ...pushed }),
@@ -218,21 +250,37 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
   const said = run ? lastOutput(run) : null
   const data = change.data
   const empty = !!data && data.files.length === 0 && !data.committed
-  // A fix made on a commit the pull request has left can't be pushed
+  // New commits on the branch since: the change goes on them when pushed, and is refused if it conflicts
   const moved = fix.baseSha.toLowerCase() !== pr.headSha.toLowerCase()
-  // Nor one that can't be read whole here: what isn't shown isn't pushed
+  // What can't be read whole here isn't pushed: what isn't shown isn't pushed
   const blocked =
     pr.state !== 'OPEN'
       ? 'This pull request is closed.'
-      : moved
-        ? 'The pull request has new commits since this fix was made: discard it and ask again.'
-        : data?.blocked
-          ? `${data.blocked} LeafDiff doesn't push what it can't show: read it in the checkout and push it yourself, or discard it.`
-          : null
-  const error = push.error ?? discard.error ?? stop.error
+      : data?.blocked
+        ? `${data.blocked} LeafDiff doesn't push what it can't show: read it in the checkout and push it yourself, or discard it.`
+        : null
+  const error = push.error ?? discard.error ?? stop.error ?? close.error
 
   let body
-  if (reading) {
+  if (fix.pushedSha) {
+    body = (
+      <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
+        <span className="min-w-0 flex-1">
+          Pushed as <span className="font-mono text-xs">{fix.pushedSha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pr.headRef}</span> once the agent was done. Review the
+          pull request again to check it.
+        </span>
+        <Button size="sm" variant="outline" disabled={close.isPending} onClick={() => close.mutate()}>
+          Close
+        </Button>
+      </div>
+    )
+  } else if (pushing) {
+    body = (
+      <p className="flex items-center gap-2 px-4 py-3 text-sm">
+        <Spinner className="size-4" /> The agent is done: pushing its change to <span className="font-mono text-xs">{pr.headRef}</span>…
+      </p>
+    )
+  } else if (reading) {
     body = <Spinner className="m-4 size-6" />
   } else if (unread) {
     body = (
@@ -262,7 +310,16 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
             </button>
           </p>
         ) : (
-          <p className="text-xs text-muted-foreground">On a pull request the agent asks in Sprocket before each change. Its change shows here when it has ended.</p>
+          <p className="text-xs text-muted-foreground">
+            On a pull request the agent asks in Sprocket before each change.{' '}
+            {fix.pushWhenDone ? (
+              <>
+                LeafDiff pushes its change to <span className="font-mono">{pr.headRef}</span> as one commit once it is done.
+              </>
+            ) : (
+              'Its change shows here when it has ended. Nothing is pushed until you say so.'
+            )}
+          </p>
         )}
       </div>
     )
@@ -276,6 +333,14 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
           </p>
         )}
         {!run && <p className="text-sm text-muted-foreground">{fix.runId ? 'Sprocket no longer lists the run of this fix.' : "This fix didn't start."}</p>}
+        {fix.pushNote && (
+          <p role="alert" className="rounded-[12px] bg-card px-3 py-2 text-sm">
+            Not pushed by itself: {fix.pushNote}
+          </p>
+        )}
+        {moved && data && !empty && !blocked && (
+          <p className="text-xs text-muted-foreground">The branch has new commits since this was asked: pushing puts the change on them, and pushes nothing if it conflicts.</p>
+        )}
         {change.isPending && <Spinner className="size-5" label="Reading the change" />}
         {change.error && (
           <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--sev-high)]">
@@ -356,6 +421,16 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
               </Button>
             ) : (
               <>
+                {data?.folder && inTauri && (
+                  <Button size="sm" variant="ghost" className="mr-auto" onClick={() => void revealItemInDir(data.folder)}>
+                    Open the checkout
+                  </Button>
+                )}
+                {change_ && (
+                  <Button size="sm" variant="outline" disabled={working || pr.state !== 'OPEN'} onClick={() => useApp.getState().askChange(state.id, true)}>
+                    Ask for another change
+                  </Button>
+                )}
                 <Button size="sm" variant="ghost" disabled={working} onClick={() => setConfirming({ what: 'discard' })}>
                   Discard…
                 </Button>
@@ -374,10 +449,21 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
     <section ref={section} id="fix" aria-labelledby="fix-title" className="overflow-hidden rounded-[14px] bg-muted">
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2.5">
         <h2 id="fix-title" className="text-sm font-semibold">
-          Fix
+          {change_ ? 'Change' : 'Fix'}
         </h2>
+        {change_ && !fix.pushedSha && (
+          <span
+            className="rounded-full px-2 py-px text-xs font-semibold"
+            style={{
+              color: active ? 'var(--t-r)' : fix.pushWhenDone && !fix.pushNote ? 'var(--t-r)' : 'var(--t-p)',
+              background: `color-mix(in srgb, ${active || (fix.pushWhenDone && !fix.pushNote) ? 'var(--t-r)' : 'var(--t-p)'} 14%, transparent)`,
+            }}
+          >
+            {active ? 'Running' : fix.pushWhenDone && !fix.pushNote ? 'Pushed when done' : 'Local only · not pushed'}
+          </span>
+        )}
         <span className="min-w-0 truncate text-xs text-muted-foreground">
-          · “{fix.title}”{run && ` · Sprocket run #${run.number} · ${run.state === 'passed' ? (empty ? 'Changed nothing' : 'Ready to read') : (STATES[run.state] ?? run.state)}`}
+          · “{fix.title}”{run && ` · Sprocket run #${run.number} · ${fix.pushedSha ? 'Pushed' : pushing ? 'Pushing' : run.state === 'passed' ? (empty ? 'Changed nothing' : 'Ready to read') : (STATES[run.state] ?? run.state)}`}
           {run && run.costUsd > 0 && ` · $${run.costUsd.toFixed(2)}`}
         </span>
         {active && <Spinner className="size-3.5" label="Fixing" />}

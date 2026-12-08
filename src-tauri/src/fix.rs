@@ -10,7 +10,11 @@
 //!   only the change you were shown (its mark is checked again when pushing), and no history of the agent's.
 //! - A change that can't be shown whole (content that isn't text, a repository inside the repository, a diff too long)
 //!   isn't pushed.
-//! - The push goes to the branch only while it is still at that commit, never to a fork, never anywhere else.
+//! - The push goes to the branch only while it is at the commit the host last said, never to a fork, never anywhere
+//!   else. When the branch got new commits since the fix started, the commit is put on them first; if it conflicts
+//!   with them, nothing is pushed and the change stays as it was.
+//! - Ask for a change, on the pull request's branch: LeafDiff pushes the change itself once the agent is done (see
+//!   `push_ended`). On a pull request that isn't yours it does so only while the branch has no new commits.
 //! - No hook of the repository runs for any of it: every git command here goes through `checkout::git`.
 
 use std::collections::HashSet;
@@ -89,6 +93,8 @@ pub struct Change {
     pub mark: String,
     /// Why it can't be pushed from here: it can't be shown whole
     pub blocked: Option<String>,
+    /// The checkout it is in
+    pub folder: String,
 }
 
 /// FNV-1a: the same text gives the same mark on every start of the app
@@ -158,13 +164,13 @@ pub(crate) fn change_of(path: &Path, base: &str) -> Result<Change> {
     if patch.contains('\0') {
         patch = patch.replace('\0', "\u{2400}");
     }
-    Ok(Change { files, patch, cut, committed: !head.eq_ignore_ascii_case(base), mark: mark_of(&full), blocked: blocked.map(str::to_string) })
+    Ok(Change { files, patch, cut, committed: !head.eq_ignore_ascii_case(base), mark: mark_of(&full), blocked: blocked.map(str::to_string), folder: String::new() })
 }
 
 fn push_error(e: String) -> AppError {
     let low = e.to_ascii_lowercase();
     if low.contains("stale info") || low.contains("non-fast-forward") || low.contains("fetch first") || low.contains("[rejected]") {
-        AppError::new("moved", "The branch is no longer at the commit this fix started from, so nothing was pushed. Discard this fix, refresh the pull request and ask again.")
+        AppError::new("moved", "The branch moved on its host while pushing, so nothing was pushed. Refresh the pull request and push again.")
     } else {
         AppError::new("git", format!("Couldn't push: {e}"))
     }
@@ -189,7 +195,9 @@ fn one_push_target(path: &Path, connector: &Connector, repo: &str) -> Result<()>
 /// Commits what the fix changed as one commit on `base` and pushes it to `branch` on origin, while that branch is still
 /// at `base`. Whatever the agent committed itself is folded into that one commit: none of its history is pushed. The
 /// commit's hash.
-pub(crate) fn commit_and_push(path: &Path, base: &str, branch: &str, message: &str) -> Result<String> {
+/// Commits the checkout's change as one commit on `base`, puts it on `onto` (the branch's head as its host says,
+/// when it got new commits since `base`) and pushes it to `branch`, only while the branch is at `onto`.
+pub(crate) fn commit_and_push(path: &Path, base: &str, onto: &str, branch: &str, message: &str) -> Result<String> {
     git(path, &["add", "--all"]).map_err(git_error)?;
     // Back on the commit it started from, with everything staged: the agent's own commits, if any, are gone as
     // commits and stay as content
@@ -207,11 +215,47 @@ pub(crate) fn commit_and_push(path: &Path, base: &str, branch: &str, message: &s
     if !parent.eq_ignore_ascii_case(base) || between != "1" || merge {
         return Err(AppError::new("git", "What would be pushed isn't one commit on the commit the fix started from: nothing was pushed"));
     }
+    let committed = head;
+    let elsewhere = !onto.eq_ignore_ascii_case(base);
+    // Back as it was, the change staged on `base`, when it can't go on the new commits or isn't pushed
+    let restore = |why: AppError| {
+        let _ = git(path, &["cherry-pick", "--abort"]);
+        let _ = git(path, &["checkout", "--detach", "--quiet", "--force", &committed]);
+        let _ = git(path, &["reset", "--soft", base]);
+        why
+    };
+    let head = if !elsewhere {
+        committed.clone()
+    } else {
+        let fetched = git(path, &["fetch", "--no-tags", "origin", &format!("refs/heads/{branch}")]);
+        if fetched.is_err() || git(path, &["cat-file", "-e", &format!("{onto}^{{commit}}")]).is_err() {
+            return Err(restore(AppError::new("moved", "The branch's new commits couldn't be fetched: nothing was pushed. Refresh the pull request and try again.")));
+        }
+        git(path, &["checkout", "--detach", "--quiet", onto]).map_err(|e| restore(git_error(format!("Couldn't go to the branch's new commits: {e}"))))?;
+        if let Err(e) = git(path, &["cherry-pick", "--allow-empty", "--keep-redundant-commits", &committed]) {
+            let low = e.to_ascii_lowercase();
+            return Err(restore(if low.contains("conflict") {
+                AppError::new("conflict", "The branch got new commits that conflict with this change: nothing was pushed. It stays here: discard it and ask again on the new commits.")
+            } else {
+                git_error(format!("Couldn't put the change on the branch's new commits: {e}"))
+            }));
+        }
+        let moved = git(path, &["rev-parse", "HEAD"]).map_err(git_error)?;
+        let parent = git(path, &["rev-parse", "HEAD^"]).map_err(git_error)?;
+        if !parent.eq_ignore_ascii_case(onto) || git(path, &["diff", "--quiet", onto, "HEAD", "--"]).is_ok() {
+            return Err(restore(AppError::new("nothing", "The branch's new commits already hold this change: there is nothing to push")));
+        }
+        moved
+    };
     let target = format!("HEAD:refs/heads/{branch}");
-    // Only while the branch is at `base` on the host: the push then adds this one commit to it, and can neither make a
+    // Only while the branch is at `onto` on the host: the push then adds this one commit to it, and can neither make a
     // branch nor move one that someone else pushed to
-    let lease = format!("--force-with-lease=refs/heads/{branch}:{base}");
-    git(path, &["push", "--no-verify", "--no-follow-tags", "--no-recurse-submodules", &lease, "origin", &target]).map_err(push_error)?;
+    let lease = format!("--force-with-lease=refs/heads/{branch}:{onto}");
+    if let Err(e) = git(path, &["push", "--no-verify", "--no-follow-tags", "--no-recurse-submodules", &lease, "origin", &target]) {
+        let why = push_error(e);
+        // Put on the new commits but refused: the change goes back to where it was, as after a conflict
+        return Err(if elsewhere { restore(why) } else { why });
+    }
     Ok(head)
 }
 
@@ -278,6 +322,30 @@ pub struct StartFix {
     title: String,
     /// What the agent is asked: the finding or the comments, and what you added
     request: String,
+    /// LeafDiff pushes the change itself once the agent is done (Ask for a change, on the pull request's branch)
+    #[serde(default)]
+    push_when_done: bool,
+    /// Pushed by itself on a pull request that isn't yours: said in so many words
+    #[serde(default)]
+    not_mine: bool,
+    /// Another change on top of the one waiting, whose agent is done: the same fix goes on
+    #[serde(default)]
+    again: bool,
+}
+
+/// Whether the pull request is the connector's user's
+fn mine(detail: &PrDetail, connector: &Connector) -> bool {
+    detail.author.as_deref().is_some_and(|a| a.eq_ignore_ascii_case(&connector.login))
+}
+
+/// May LeafDiff push the change by itself once its agent is done: on your pull request, or on someone else's when
+/// you said so
+fn may_push_when_done(mine: bool, not_mine: bool) -> Result<()> {
+    if mine || not_mine {
+        Ok(())
+    } else {
+        Err(AppError::new("notMine", "This pull request isn't yours: ask for the change on this computer, or say that it goes on someone else's branch"))
+    }
 }
 
 /// The fix going on or waiting on a pull request, if any.
@@ -310,9 +378,19 @@ pub async fn fix_start(
     let key = pr_key(&connector, &pr.repo, pr.number);
     // From the look at what goes on here to the run started: nothing else starts on this pull request meanwhile
     let _one_at_a_time = working.claim(&key)?;
-    if db.fix(&key)?.is_some() {
-        return Err(AppError::new("fixPending", "A fix is already going or waiting on this pull request: push or discard it first"));
+    let mut waiting = db.fix(&key)?;
+    // A change already pushed waits on nothing: the card left open is let go
+    if !fix.again && waiting.as_ref().is_some_and(|w| w.pushed_sha.is_some()) {
+        db.remove_fix(&key)?;
+        waiting = None;
     }
+    let base = match (&waiting, fix.again) {
+        (Some(w), true) if w.pushed_sha.is_none() => Some(w.base_sha.clone()),
+        (None, false) => None,
+        (Some(_), true) => return Err(AppError::new("notFound", "That change was pushed: ask for a new one")),
+        (None, true) => return Err(AppError::new("notFound", "No change waits on this pull request any more")),
+        (Some(_), false) => return Err(AppError::new("fixPending", "A fix is already going or waiting on this pull request: push or discard it first")),
+    };
     none_going(&http, &connector, &pr.repo, pr.number, "wait for it to end, or stop it").await?;
     // As its host describes it now, not as the interface last read it
     let detail = read_detail(&forge_http, &cache, &connector, &pr.repo, pr.number).await?;
@@ -320,13 +398,19 @@ pub async fn fix_start(
     if !detail.head_sha.eq_ignore_ascii_case(&pr.head_sha) || detail.base_ref != pr.base_ref {
         return Err(AppError::new("moved", "The pull request has changed on its host: refresh it"));
     }
-    // Not busy: the checkout must be at the head, and have nothing of its own (`prepare` refuses it otherwise)
-    let (_, checkout) = pr.checkout(&db, false).await?;
-    if checkout.stale {
-        return Err(AppError::new("busy", "The checkout is at an older commit, kept there for an agent: try again when it has ended"));
+    let mine = mine(&detail, &connector);
+    if fix.push_when_done {
+        may_push_when_done(mine, fix.not_mine)?;
+    }
+    // Not busy: the checkout must be at the head, and have nothing of its own (`prepare` refuses it otherwise). Another
+    // change goes on the one waiting: the checkout stays as it is, at the commit that one started from
+    let (_, checkout) = pr.checkout(&db, base.is_some()).await?;
+    if checkout.stale || base.as_deref().is_some_and(|b| !b.eq_ignore_ascii_case(&checkout.head_sha)) {
+        return Err(AppError::new("busy", "The checkout isn't at the pull request's head: discard the change waiting, or try again when its agent has ended"));
     }
     // Kept before the run starts: whatever happens next, the checkout is known to hold a fix
     db.set_fix(&key, None, &checkout.head_sha, &fix.item, &title)?;
+    db.set_fix_push(&key, fix.push_when_done.then_some((connector.id.as_str(), pr.repo.as_str(), pr.number, mine)))?;
     let body = json!({
         "workflow": fix.workflow,
         "pullRequest": pr.json(&connector, &checkout)?,
@@ -341,9 +425,16 @@ pub async fn fix_start(
             Ok(run)
         }
         Err(e) => {
-            // Forgotten only once Sprocket says nothing runs here: an answer that got lost may hide a run that started
+            // Forgotten only once Sprocket says nothing runs here: an answer that got lost may hide a run that started.
+            // Another change keeps the one waiting, as it was
             if matches!(sprocket::run_going(&http, &connector, &pr.repo, pr.number).await, Ok(false)) {
-                db.remove_fix(&key)?;
+                match waiting {
+                    Some(w) => {
+                        db.set_fix(&key, w.run_id.as_deref(), &w.base_sha, &w.item, &w.title)?;
+                        db.set_fix_push(&key, None)?;
+                    }
+                    None => db.remove_fix(&key)?,
+                }
             }
             Err(e)
         }
@@ -361,7 +452,7 @@ pub async fn fix_change(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'
     blocking(move || {
         let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = checkout_of(Path::new(&clone), &connector, &repo, number)?.ok_or_else(gone)?;
-        change_of(&path, &fix.base_sha)
+        Ok(Change { folder: path.to_string_lossy().replace('/', "\\"), ..change_of(&path, &fix.base_sha)? })
     })
     .await
 }
@@ -396,13 +487,15 @@ pub async fn fix_push(
     check_sha(&fix.base_sha)?;
     let message = commit_message(&message)?;
     none_going(&http, &connector, &repo, number, "push once it has ended").await?;
+    if fix.pushed_sha.is_some() {
+        return Err(AppError::new("nothing", "This change was pushed already"));
+    }
     let detail = read_detail(&forge_http, &cache, &connector, &repo, number).await?;
     pushable(&detail)?;
-    if !detail.head_sha.eq_ignore_ascii_case(&fix.base_sha) {
-        return Err(AppError::new("moved", "The pull request has new commits since this fix was made. Discard it, refresh the pull request and ask again."));
-    }
+    // New commits on the branch since: the change goes on them
+    check_sha(&detail.head_sha)?;
     let clone = clone_of(&db, &connector, &repo)?;
-    let (branch, base) = (detail.head_ref.clone(), fix.base_sha.clone());
+    let (branch, base, onto) = (detail.head_ref.clone(), fix.base_sha.clone(), detail.head_sha.clone());
     let (c, r) = (connector.clone(), repo.clone());
     let sha = blocking(move || {
         let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -415,11 +508,82 @@ pub async fn fix_push(
         if let Some(why) = change.blocked {
             return Err(AppError::new("blocked", format!("{why} Push it yourself from the checkout once you have read it there, or discard it.")));
         }
-        commit_and_push(&path, &base, &branch, &message)
+        commit_and_push(&path, &base, &onto, &branch, &message)
     })
     .await?;
     db.remove_fix(&key)?;
     Ok(Pushed { sha, branch: detail.head_ref })
+}
+
+/// The commit message of a change pushed by itself: its title, as the interface proposes it for a fix
+fn message_for(title: &str) -> String {
+    let title = title.trim();
+    commit_message(if title.is_empty() { "Change asked in LeafDiff" } else { title }).unwrap_or_else(|_| "Change asked in LeafDiff".into())
+}
+
+/// Pushes one change asked to be pushed when its agent is done. `Err`: why it wasn't, kept on the change.
+async fn push_one(forge_http: &reqwest::Client, cache: &Cache, db: &Db, working: &Working, item: &crate::db::ToPush) -> Result<String> {
+    let connector = connector_for(db, &item.connector, &item.repo, item.number)?;
+    let key = pr_key(&connector, &item.repo, item.number);
+    let _one_at_a_time = working.claim(&key)?;
+    let fix = db.fix(&key)?.ok_or_else(|| AppError::new("notFound", "No fix on this pull request"))?;
+    check_sha(&fix.base_sha)?;
+    if item.state != "passed" {
+        return Err(AppError::new("ended", format!("The agent didn't finish ({}): nothing was pushed", item.state)));
+    }
+    let detail = read_detail(forge_http, cache, &connector, &item.repo, item.number).await?;
+    pushable(&detail)?;
+    check_sha(&detail.head_sha)?;
+    // On someone else's branch, never on top of what they pushed since: that is for you to look at first
+    if !fix.mine && !detail.head_sha.eq_ignore_ascii_case(&fix.base_sha) {
+        return Err(AppError::new("moved", "The branch got new commits since the change was asked. As the pull request isn't yours, it wasn't pushed on them: read it, then push it or discard it."));
+    }
+    let clone = clone_of(db, &connector, &item.repo)?;
+    let (branch, base, onto, message) = (detail.head_ref.clone(), fix.base_sha.clone(), detail.head_sha.clone(), message_for(&fix.title));
+    let (c, r, number) = (connector.clone(), item.repo.clone(), item.number);
+    blocking(move || {
+        let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = checkout_of(Path::new(&clone), &c, &r, number)?.ok_or_else(gone)?;
+        one_push_target(&path, &c, &r)?;
+        let change = change_of(&path, &base)?;
+        if change.files.is_empty() && !change.committed {
+            return Err(AppError::new("nothing", "The agent changed nothing: there is nothing to push"));
+        }
+        if let Some(why) = change.blocked {
+            return Err(AppError::new("blocked", format!("{why} So it wasn't pushed: read it in the checkout and push it yourself, or discard it.")));
+        }
+        commit_and_push(&path, &base, &onto, &branch, &message)
+    })
+    .await
+}
+
+/// Pushes the changes asked to be pushed when their agent is done, now that it is: each pushed, or kept with why it
+/// wasn't. Whether anything changed.
+pub(crate) async fn push_ended(forge_http: &reqwest::Client, cache: &Cache, db: &Db, working: &Working) -> Result<bool> {
+    let mut changed = false;
+    for item in db.fixes_to_push()? {
+        let outcome = push_one(forge_http, cache, db, working, &item).await;
+        match outcome {
+            Ok(sha) => db.set_fix_pushed(&item.pr_key, None, Some(&sha))?,
+            // Busy with something else right now: tried again on the next look
+            Err(e) if e.kind == "busy" => continue,
+            Err(e) => db.set_fix_pushed(&item.pr_key, Some(&e.message), None)?,
+        }
+        changed = true;
+    }
+    Ok(changed)
+}
+
+/// Forgets a change once it was pushed by itself: the checkout stays at the pushed commit.
+#[tauri::command]
+pub fn fix_close(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64) -> Result<()> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    let key = pr_key(&connector, &repo, number);
+    match db.fix(&key)? {
+        Some(fix) if fix.pushed_sha.is_some() => db.remove_fix(&key),
+        Some(_) => Err(AppError::invalid("This change wasn't pushed: push it or discard it")),
+        None => Ok(()),
+    }
 }
 
 /// Drops the fix: the checkout goes back to the commit it started from, and what the agent added is removed.
@@ -477,6 +641,15 @@ mod tests {
         assert!(commit_message(&"x".repeat(MAX_MESSAGE + 1)).is_err());
         assert_eq!(mark_of("a"), mark_of("a"));
         assert_ne!(mark_of("a"), mark_of("b"));
+    }
+
+    #[test]
+    fn pushes_by_itself_on_your_pull_request_or_when_told_it_is_someone_elses() {
+        assert!(may_push_when_done(true, false).is_ok());
+        assert!(may_push_when_done(false, true).is_ok());
+        assert_eq!(may_push_when_done(false, false).unwrap_err().kind, "notMine");
+        assert_eq!(message_for("  Pin the digest  "), "Pin the digest");
+        assert_eq!(message_for(" "), "Change asked in LeafDiff");
     }
 
     #[test]
@@ -604,7 +777,7 @@ mod tests {
         // Read again unchanged: the same mark
         assert_eq!(change_of(&path, &first).unwrap().mark, change.mark);
 
-        let pushed = commit_and_push(&path, &first, "feature", "Fix: three").unwrap();
+        let pushed = commit_and_push(&path, &first, &first, "feature", "Fix: three").unwrap();
         assert_eq!(run(&origin, &["rev-parse", "feature"]), pushed);
         // One commit of yours on the commit it started from: none of the agent's history went
         assert_eq!(run(&origin, &["log", "--format=%s|%an|%P", &format!("{first}..feature")]), format!("Fix: three|Me|{first}"));
@@ -612,12 +785,12 @@ mod tests {
         assert!(git(&origin, &["show", "feature:build.log"]).is_err());
         assert!(!marker.exists(), "a hook of the repository ran while committing or pushing: {:?}", std::fs::read_to_string(&marker));
         // Nothing changed since: nothing to push
-        assert_eq!(commit_and_push(&path, &pushed, "feature", "x").unwrap_err().kind, "nothing");
+        assert_eq!(commit_and_push(&path, &pushed, &pushed, "feature", "x").unwrap_err().kind, "nothing");
         // Asked again from the commit it started from, as after an answer that got lost: the branch has moved on
-        assert_eq!(commit_and_push(&path, &first, "feature", "again").unwrap_err().kind, "moved");
+        assert_eq!(commit_and_push(&path, &first, &first, "feature", "again").unwrap_err().kind, "moved");
         assert_eq!(run(&origin, &["rev-parse", "feature"]), pushed);
 
-        // Someone pushed to the branch meanwhile: refused
+        // Someone pushed to the branch meanwhile: refused while it is taken for still at the fix's start
         run(&origin, &["checkout", "--quiet", "feature"]);
         std::fs::write(origin.join("b.txt"), "theirs\n").unwrap();
         run(&origin, &["add", "."]);
@@ -626,17 +799,48 @@ mod tests {
         run(&origin, &["checkout", "--quiet", "main"]);
         discard(&path, &pushed).unwrap();
         std::fs::write(path.join("a.txt"), "four\n").unwrap();
-        assert_eq!(commit_and_push(&path, &pushed, "feature", "Fix: four").unwrap_err().kind, "moved");
+        assert_eq!(commit_and_push(&path, &pushed, &pushed, "feature", "Fix: four").unwrap_err().kind, "moved");
         assert_eq!(run(&origin, &["rev-parse", "feature"]), theirs);
         // Nor does it make a branch that isn't there
-        assert_eq!(commit_and_push(&path, &pushed, "no-such-branch", "Fix: four").unwrap_err().kind, "moved");
+        assert_eq!(commit_and_push(&path, &pushed, &pushed, "no-such-branch", "Fix: four").unwrap_err().kind, "moved");
         assert!(git(&origin, &["rev-parse", "--verify", "--quiet", "refs/heads/no-such-branch"]).is_err());
+
+        // Told of their commit, the change goes on it: one commit of yours on theirs
+        let four = commit_and_push(&path, &pushed, &theirs, "feature", "Fix: four").unwrap();
+        assert_eq!(run(&origin, &["rev-parse", "feature"]), four);
+        assert_eq!(run(&origin, &["log", "--format=%s|%P", &format!("{theirs}..feature")]), format!("Fix: four|{theirs}"));
+        assert_eq!(run(&origin, &["show", "feature:b.txt"]), "theirs");
+        assert_eq!(run(&origin, &["show", "feature:a.txt"]), "four");
+
+        // Their new commit conflicts with the change: nothing pushed, and the change stays as it was, on its start
+        run(&origin, &["checkout", "--quiet", "feature"]);
+        std::fs::write(origin.join("a.txt"), "theirs again\n").unwrap();
+        run(&origin, &["commit", "--quiet", "-am", "theirs again"]);
+        let again = run(&origin, &["rev-parse", "HEAD"]);
+        run(&origin, &["checkout", "--quiet", "main"]);
+        std::fs::write(path.join("a.txt"), "five\n").unwrap();
+        let conflict = commit_and_push(&path, &four, &again, "feature", "Fix: five").unwrap_err();
+        assert_eq!(conflict.kind, "conflict", "{}", conflict.message);
+        assert_eq!(run(&origin, &["rev-parse", "feature"]), again);
+        assert_eq!(run(&path, &["rev-parse", "HEAD"]), four);
+        assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "five");
+        assert!(change_of(&path, &four).unwrap().patch.contains("+five"));
+
+        // Put on commits the branch has since moved past: the push is refused, and the change goes back as it was
+        discard(&path, &four).unwrap();
+        std::fs::write(path.join("c.txt"), "c\n").unwrap();
+        let stale = commit_and_push(&path, &four, &theirs, "feature", "Fix: c").unwrap_err();
+        assert_eq!(stale.kind, "moved", "{}", stale.message);
+        assert_eq!(run(&origin, &["rev-parse", "feature"]), again);
+        assert_eq!(run(&path, &["rev-parse", "HEAD"]), four);
+        assert!(change_of(&path, &four).unwrap().patch.contains("+c"));
+        let (pushed, theirs) = (four, again);
 
         // A merge the agent left unfinished would make the commit a merge: refused, nothing committed or pushed
         discard(&path, &pushed).unwrap();
         run(&path, &["merge", "--quiet", "--no-ff", "--no-commit", "main"]);
         std::fs::write(path.join("a.txt"), "five\n").unwrap();
-        let unfinished = commit_and_push(&path, &pushed, "feature", "Fix: five").unwrap_err();
+        let unfinished = commit_and_push(&path, &pushed, &pushed, "feature", "Fix: five").unwrap_err();
         assert_eq!(unfinished.kind, "git", "{}", unfinished.message);
         assert_eq!(run(&path, &["rev-parse", "HEAD"]), pushed);
         assert_eq!(run(&origin, &["rev-parse", "feature"]), theirs);
@@ -666,7 +870,7 @@ mod tests {
         discard(&path, &pushed).unwrap();
         assert_eq!(run(&path, &["rev-parse", "HEAD"]), pushed);
         assert_eq!(run(&path, &["status", "--porcelain", "--untracked-files=all", "--ignored"]), "");
-        assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "three");
+        assert_eq!(std::fs::read_to_string(path.join("a.txt")).unwrap().trim(), "four");
         assert!(!path.join("inner").exists());
 
         // Its `.git` file gone, git would climb to the clone and act there: no longer a checkout to work in

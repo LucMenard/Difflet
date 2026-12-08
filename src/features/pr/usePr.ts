@@ -71,7 +71,7 @@ export function useFixOfferFor(state: ReturnType<typeof usePr>, pr: PrDetail | u
         ? 'This pull request is closed'
         : pr.crossRepository
           ? "This pull request comes from a fork: LeafDiff can't push to its branch"
-          : fix
+          : fix && !fix.pushedSha
             ? 'A fix is already going or waiting on this pull request'
             : starting
               ? 'A fix is starting on this pull request'

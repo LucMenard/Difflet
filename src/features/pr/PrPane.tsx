@@ -14,6 +14,7 @@ import { openLink } from '@/lib/links'
 import { useApp, type PrTab } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { AgentReview } from './AgentReview'
+import { AskChange, AskChangeButton } from './AskChange'
 import { FilesTab } from './FilesTab'
 import { FixSection } from './Fix'
 import { FixContext } from './fixOffer'
@@ -163,6 +164,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
   return (
     // The header and Your review stay in place: only the tab between them scrolls
     <div className="flex h-full flex-col">
+      <AskChange state={state} pr={pr} />
       <header className={cn(column, 'flex shrink-0 flex-col gap-[1.125rem] pt-[1.375rem]')}>
         <div className="flex flex-wrap items-start gap-2">
           <Button variant="ghost" size="icon-lg" aria-pressed={side} aria-label="Show or hide the list of reviews" title="Show or hide the list (Ctrl B)" onClick={toggleSide}>
@@ -192,6 +194,7 @@ function Pane({ id, state }: { id: PrId; state: ReturnType<typeof usePr> }) {
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {state.connected && (
               <>
+                <AskChangeButton pr={pr} />
                 <ReviewButton state={state} />
                 <Button variant="ghost" size="icon-lg" title="Ask about the whole pull request" aria-label="Ask about the whole pull request" onClick={() => explain({ kind: 'pr' })}>
                   <MessageCircleQuestion className="size-4" />

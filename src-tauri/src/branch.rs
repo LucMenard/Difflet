@@ -188,7 +188,7 @@ pub async fn pr_update_branch(
     let key = pr_key(&connector, &repo, number);
     let _one_at_a_time = working.claim(&key)?;
     // A fix waiting in the checkout was made on this head: pushing it after the update would be refused
-    if db.fix(&key)?.is_some() {
+    if db.fix(&key)?.is_some_and(|f| f.pushed_sha.is_none()) {
         return Err(AppError::new("fixPending", "A fix is going or waiting on this pull request: push or discard it first"));
     }
     let token = token_of(&connector.id)?;

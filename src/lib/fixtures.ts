@@ -503,6 +503,7 @@ const FIX_CHANGE: FixChange = {
   committed: false,
   mark: 'm1',
   blocked: null,
+  folder: 'C:\\src\\shop\\.claude\\worktrees\\pr-412',
 }
 
 function fixRun(entry: { fix: Fix; started: number; number: number; stopped: boolean }): Run {
@@ -613,8 +614,24 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'set_local_status':
       manualStatus[`${args.connector}/${args.repo}#${args.number}`] = (args.status as string | null) ?? null
       return null
-    case 'runs_refresh':
-      return false
+    case 'runs_refresh': {
+      // A change to push by itself whose agent is done: pushed, or kept with why it wasn't.
+      // `?autopush=conflict`: the branch's new commits conflict with it
+      let changed = false
+      for (const entry of fixes.values()) {
+        const f = entry.fix
+        if (!f.pushWhenDone || f.pushNote || f.pushedSha || fixRun(entry).state !== 'passed') continue
+        await wait(900)
+        if (param('autopush') === 'conflict')
+          f.pushNote = 'The branch got new commits that conflict with this change: nothing was pushed. It stays here: discard it and ask again on the new commits.'
+        else {
+          f.pushedSha = NEW_SHA
+          detail.headSha = NEW_SHA
+        }
+        changed = true
+      }
+      return changed
+    }
     case 'pr_behind': {
       // `?behind=conflict`: it conflicts with main; `?behind=0`: up to date. GitLab's merge requests rebase only
       if (args.number !== 412) return { behind: 0, conflicts: false, headSha: SHA, baseRef: 'main', methods: ['merge', 'rebase'] }
@@ -771,16 +788,41 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
     case 'fix_get':
       return fixes.get(`${args.repo}#${args.number}`)?.fix ?? null
     case 'fix_start': {
-      const asked = args.fix as { pullRequest: { repo: string; number: number }; item: string; title: string }
+      // `?start=fail`: Sprocket refuses the start
+      const asked = args.fix as { pullRequest: { repo: string; number: number }; item: string; title: string; pushWhenDone?: boolean; notMine?: boolean; again?: boolean }
       const key = `${asked.pullRequest.repo}#${asked.pullRequest.number}`
-      if (fixes.has(key)) throw { kind: 'fixPending', message: 'A fix is already going or waiting on this pull request: push or discard it first' }
-      const entry = { fix: { runId: `f${140 + fixes.size}`, baseSha: SHA, item: asked.item, title: asked.title, at: new Date().toISOString() }, started: Date.now(), number: 140 + fixes.size, stopped: false }
+      const waiting = fixes.get(key)
+      if (waiting?.fix.pushedSha && !asked.again) fixes.delete(key)
+      else if (waiting && !asked.again) throw { kind: 'fixPending', message: 'A fix is already going or waiting on this pull request: push or discard it first' }
+      if (!waiting && asked.again) throw { kind: 'notFound', message: 'No change waits on this pull request any more' }
+      const mine = asked.pullRequest.number === 412 && param('mine') === '1'
+      if (asked.pushWhenDone && !mine && !asked.notMine)
+        throw { kind: 'notMine', message: "This pull request isn't yours: ask for the change on this computer, or say that it goes on someone else's branch" }
+      await wait(500)
+      if (param('start') === 'fail') throw { kind: 'sprocket', message: 'Sprocket: the workflow "fix-a-pull-request" is not offered on pull requests' }
+      const n = 140 + fixes.size + (waiting ? 1 : 0)
+      const entry = {
+        fix: {
+          runId: `f${n}`,
+          baseSha: SHA,
+          item: asked.item,
+          title: asked.title,
+          at: new Date().toISOString(),
+          pushWhenDone: !!asked.pushWhenDone,
+          mine,
+          pushNote: null,
+          pushedSha: null,
+        },
+        started: Date.now(),
+        number: n,
+        stopped: false,
+      }
       fixes.set(key, entry)
       return fixRun(entry)
     }
     case 'fix_change':
       // `?fix=empty`: an agent that changed nothing; `?fix=binary`: one whose change can't be shown whole
-      if (param('fix') === 'empty') return { files: [], patch: '', cut: false, committed: false, mark: 'm0', blocked: null }
+      if (param('fix') === 'empty') return { files: [], patch: '', cut: false, committed: false, mark: 'm0', blocked: null, folder: FIX_CHANGE.folder }
       if (param('fix') === 'binary') return { ...FIX_CHANGE, blocked: "It has content that isn't text, which can't be shown here." }
       return FIX_CHANGE
     case 'fix_push': {
@@ -791,6 +833,7 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       return { sha: NEW_SHA, branch: detail.headRef }
     }
     case 'fix_discard':
+    case 'fix_close':
       fixes.delete(`${args.repo}#${args.number}`)
       return null
     case 'sprocket_findings':
