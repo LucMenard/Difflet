@@ -3,11 +3,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { initCodeColours } from './lib/codeColours.ts'
 import { initTextSize } from './lib/textSize.ts'
 import { initTheme } from './lib/theme.ts'
 
 initTheme()
 initTextSize()
+initCodeColours()
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -10,11 +10,13 @@ import { draftFromFinding, draftOnRows, suggestionFor } from '@/lib/drafting'
 import { DEFAULT_QUESTION } from '@/lib/items'
 import { prKey, useQuestion } from '@/lib/queries'
 import { useApp } from '@/lib/store'
+import type { Token } from '@/lib/syntax'
 import { cn } from '@/lib/utils'
 import { SeverityBadge } from './AgentReview'
 import { useAddDraft } from './drafts'
 import { linesText } from './places'
 import { ThreadCard } from './ThreadCard'
+import { useColouredRows } from './useColours'
 
 /** A line of a file's diff, by the side it counts in: it stays the same line when the diff is read again */
 export interface Place {
@@ -26,6 +28,22 @@ export interface Place {
 export interface Selection {
   a: Place
   b: Place
+}
+
+/** A line's code in its colours (bold 2, italic 1, as Shiki numbers them) */
+function Code({ tokens }: { tokens: Token[] }) {
+  return tokens.map((t, i) => (
+    <span
+      key={i}
+      style={{
+        color: t.color,
+        fontStyle: t.fontStyle && t.fontStyle & 1 ? 'italic' : undefined,
+        fontWeight: t.fontStyle && t.fontStyle & 2 ? 600 : undefined,
+      }}
+    >
+      {t.content}
+    </span>
+  ))
 }
 
 const ROW_BG: Record<string, string> = {
@@ -419,6 +437,7 @@ export const DiffView = memo(function DiffView({
   onSelect,
   onText,
 }: DiffViewProps) {
+  const coloured = useColouredRows(file.path, rows)
   const items = useMemo(() => itemsByPlace(file.path, rows, findings, threads, drafts, answers), [file.path, rows, findings, threads, drafts, answers])
   // The threads of this file that have no line in this diff: left on an older version, or on the file as a whole
   const elsewhere = useMemo(() => threads.filter((t) => t.path === file.path && rowOf(t, rows) < 0), [threads, file.path, rows])
@@ -494,7 +513,7 @@ export const DiffView = memo(function DiffView({
               </span>
             )}
             <span className="w-4 shrink-0 select-none text-center opacity-70">{row.kind === 'add' ? '+' : row.kind === 'del' ? '−' : ''}</span>
-            <span className="whitespace-pre pr-6">{row.text}</span>
+            <span className="whitespace-pre pr-6">{coloured?.[i] ? <Code tokens={coloured[i]} /> : row.text}</span>
           </>
         )
         const what = row.kind === 'add' ? ' (added)' : row.kind === 'del' ? ' (removed)' : ''
