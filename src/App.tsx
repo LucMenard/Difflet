@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { Resizer } from '@/components/Resizer'
 import { TitleBar } from '@/components/TitleBar'
 import { DropOverlay } from '@/features/drag/DropOverlay'
+import { Notice, ReviewersPanel } from '@/features/drag/ReviewersPanel'
 import { ExplainPanel } from '@/features/explain/ExplainPanel'
 import { PrList } from '@/features/list/PrList'
 import { CommandPalette } from '@/features/palette/CommandPalette'
@@ -73,15 +74,19 @@ export default function App() {
           <section
             aria-label="Reviews"
             style={picked ? { width: sideW } : undefined}
-            className={cn('pane flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-card', picked ? 'max-w-full shrink-0' : 'flex-1')}
+            className={cn('pane relative flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-card', picked ? 'max-w-full shrink-0' : 'flex-1')}
           >
             <PrList wide={!picked} />
+            {/* With no pull request open, what is dragged drops over the board */}
+            {!picked && <DropOverlay />}
           </section>
         )}
         {picked && side && <Resizer panel="sideW" dir={1} label="Resize the list" gap />}
         {picked && (
-          <main className="enter min-w-0 flex-1 overflow-hidden rounded-[22px] bg-card">
+          <main className="enter relative min-w-0 flex-1 overflow-hidden rounded-[22px] bg-card">
             <PrPane key={`${picked.connector}/${picked.repo}#${picked.number}`} id={picked} />
+            {/* Over the pull request: the list stays in view */}
+            <DropOverlay />
           </main>
         )}
         {picked && explaining && sprocketReady && (
@@ -91,7 +96,8 @@ export default function App() {
             <ExplainPanel key={`${picked.connector}/${picked.repo}#${picked.number} ${itemKey(explaining)}`} id={picked} item={explaining} />
           </>
         )}
-        <DropOverlay />
+        <ReviewersPanel />
+        <Notice />
       </div>
       {paletteOpen && <CommandPalette />}
       {settingsOpen && <SettingsDialog />}

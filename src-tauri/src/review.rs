@@ -2,10 +2,11 @@
 //! Request changes or Approve; and what goes at once: replies to review threads, resolving them, and comments on the
 //! pull request as a whole. These are the only writes LeafDiff makes to a host, and only when you click.
 //!
-//! On GitHub (and Enterprise) a review is one call that holds every comment: all go, or none. GitLab has no such call:
-//! each draft becomes a discussion on its line, then the approval if you approve, then the review's text as a note. A
-//! draft is removed here as soon as it is posted, and what was sent is said even when a later step fails, so sending
-//! again never repeats it.
+//! On GitHub (and Enterprise) a review is one call that holds every comment on a line: all go, or none. Comments on a
+//! whole file can't be part of it: each is posted after it, on its own. GitLab has no such call: each draft becomes a
+//! discussion on its line or its file, then the approval if you approve, then the review's text as a note. A draft is
+//! removed here as soon as it is posted, and what was sent is said even when a later step fails, so sending again
+//! never repeats it.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -64,6 +65,29 @@ fn check_path(path: &str) -> Result<()> {
 
 pub fn check_sha(sha: &str) -> Result<()> {
     if sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()) { Ok(()) } else { Err(AppError::invalid("Invalid head commit")) }
+}
+
+/// A draft comment on a whole file, in the pull request's version
+pub struct FileComment<'a> {
+    pub path: &'a str,
+    /// The file's base path, when it was renamed
+    pub old_path: Option<&'a str>,
+    pub body: &'a str,
+}
+
+/// The drafts to send, by where they go: on a line, on a whole file, or in the review's text (on nothing, or on a
+/// place the diff doesn't show any more)
+fn sort_drafts<'a>(drafts: &'a [Draft], outside: &[i64]) -> (Vec<&'a Draft>, Vec<&'a Draft>, Vec<&'a Draft>) {
+    let (mut on_lines, mut on_files, mut loose) = (Vec::new(), Vec::new(), Vec::new());
+    for d in drafts {
+        match (&d.path, d.line) {
+            _ if outside.contains(&d.id) => loose.push(d),
+            (Some(_), Some(_)) => on_lines.push(d),
+            (Some(_), None) => on_files.push(d),
+            _ => loose.push(d),
+        }
+    }
+    (on_lines, on_files, loose)
 }
 
 /// A draft comment where the host takes it: a file's line, in the pull request's version
@@ -135,8 +159,10 @@ pub fn draft_add(db: tauri::State<'_, Db>, connector: String, repo: String, numb
     let body = check_body(&draft.body, "comment")?;
     match (&draft.path, draft.line) {
         (Some(path), Some(line)) if line > 0 => check_path(path)?,
+        // On the whole file
+        (Some(path), None) => check_path(path)?,
         (None, None) => {}
-        _ => return Err(AppError::invalid("A comment is on a file's line, or on none")),
+        _ => return Err(AppError::invalid("A comment is on a file's line, on a file, or on none")),
     }
     if let Some(old) = &draft.old_path {
         check_path(old)?;
@@ -202,6 +228,7 @@ fn review_text(body: &str, loose: &[&Draft]) -> String {
                 Some(start) => format!("**{path}:{start}–{line}**\n\n{}", d.body),
                 None => format!("**{path}:{line}**\n\n{}", d.body),
             },
+            (Some(path), None) => format!("**{path}**\n\n{}", d.body),
             _ => d.body.clone(),
         });
     }
@@ -214,7 +241,7 @@ pub struct Submit {
     head_sha: String,
     verdict: Verdict,
     body: String,
-    /// The drafts whose line the diff doesn't show any more: they go in the review's text
+    /// The drafts whose line or file the diff doesn't show any more: they go in the review's text
     #[serde(default)]
     outside: Vec<i64>,
     /// The drafts to send, the others staying drafts; all of them when not given
@@ -243,10 +270,9 @@ pub async fn review_submit(
     if let Some(only) = &review.only {
         drafts.retain(|d| only.contains(&d.id));
     }
-    let (on_lines, loose): (Vec<&Draft>, Vec<&Draft>) =
-        drafts.iter().partition(|d| d.path.is_some() && d.line.is_some() && !review.outside.contains(&d.id));
+    let (on_lines, on_files, loose) = sort_drafts(&drafts, &review.outside);
     let text = review_text(&review.body, &loose);
-    if review.verdict != Verdict::Approve && text.is_empty() && on_lines.is_empty() {
+    if review.verdict != Verdict::Approve && text.is_empty() && on_lines.is_empty() && on_files.is_empty() {
         return Err(AppError::invalid("Write something, or draft a comment, before sending"));
     }
     if review.verdict == Verdict::RequestChanges && text.is_empty() {
@@ -274,25 +300,51 @@ pub async fn review_submit(
             )
         })
         .collect();
+    let files: Vec<(i64, FileComment)> = on_files
+        .iter()
+        .map(|d| (d.id, FileComment { path: d.path.as_deref().unwrap_or_default(), old_path: d.old_path.as_deref(), body: &d.body }))
+        .collect();
     match connector.kind {
         Kind::Github => {
             let lines: Vec<&LineComment> = comments.iter().map(|(_, c)| c).collect();
-            let url = crate::github::submit(&api, &repo, number, &review.head_sha, review.verdict, &text, &lines).await.map_err(|mut e| {
-                if e.kind == "network" {
-                    // The review may have reached GitHub before the answer was lost: sending again could make two
-                    e.message = format!("{} The review may have been sent anyway: look at the pull request before sending again.", e.message);
+            // Comments on files alone, with nothing else to say: no review, which GitHub would refuse empty
+            let reviewed = review.verdict != Verdict::Comment || !text.is_empty() || !lines.is_empty();
+            let mut sent = Sent { comments: 0, text_sent: true, verdict_sent: true, url: None, failed: None };
+            if reviewed {
+                sent.url = crate::github::submit(&api, &repo, number, &review.head_sha, review.verdict, &text, &lines).await.map_err(|mut e| {
+                    if e.kind == "network" {
+                        // The review may have reached GitHub before the answer was lost: sending again could make two
+                        e.message = format!("{} The review may have been sent anyway: look at the pull request before sending again.", e.message);
+                    }
+                    e
+                })?;
+                // Sent: its drafts go, and a failure to remove them must not make it look unsent
+                let ids: Vec<i64> = on_lines.iter().chain(&loose).map(|d| d.id).collect();
+                if let Err(e) = db.remove_drafts(&key, &ids) {
+                    log::warn!("The review was sent, but its drafts stayed: {}", e.message);
                 }
-                e
-            })?;
-            // Sent: the drafts go, and a failure to remove them must not make it look unsent
-            let ids: Vec<i64> = drafts.iter().map(|d| d.id).collect();
-            if let Err(e) = db.remove_drafts(&key, &ids) {
-                log::warn!("The review was sent, but its drafts stayed: {}", e.message);
+                sent.comments = lines.len();
+                crate::status::published(&db, &key, &review.head_sha);
             }
-            crate::status::published(&db, &key, &review.head_sha);
-            Ok(Sent { comments: lines.len(), text_sent: true, verdict_sent: true, url, failed: None })
+            for (id, file) in &files {
+                if let Err(e) = crate::github::comment_on_file(&api, &repo, number, &review.head_sha, file).await {
+                    if !reviewed && sent.comments == 0 {
+                        return Err(e);
+                    }
+                    sent.failed = Some(format!("The comment on {} wasn't posted (it and the next ones are still drafts): {}", file.path, e.message));
+                    return Ok(sent);
+                }
+                if let Err(e) = db.remove_draft(&key, *id) {
+                    log::warn!("A comment was posted, but its draft stayed: {}", e.message);
+                }
+                sent.comments += 1;
+            }
+            if !reviewed {
+                crate::status::published(&db, &key, &review.head_sha);
+            }
+            Ok(sent)
         }
-        Kind::Gitlab => submit_gitlab(&api, &db, &key, &repo, number, &review, &text, &comments, &loose).await,
+        Kind::Gitlab => submit_gitlab(&api, &db, &key, &repo, number, &review, &text, &comments, &files, &loose).await,
     }
 }
 
@@ -308,6 +360,7 @@ async fn submit_gitlab(
     review: &Submit,
     text: &str,
     comments: &[(i64, LineComment<'_>)],
+    files: &[(i64, FileComment<'_>)],
     loose: &[&Draft],
 ) -> Result<Sent> {
     if review.verdict == Verdict::RequestChanges {
@@ -328,6 +381,16 @@ async fn submit_gitlab(
     for (id, comment) in comments {
         if let Err(e) = crate::gitlab::comment_on_line(api, repo, number, &refs, comment).await {
             let what = format!("The comment on {}:{} wasn't posted (it and the next ones are still drafts)", comment.path, comment.line);
+            return stop(sent, &what, e);
+        }
+        if let Err(e) = db.remove_draft(key, *id) {
+            log::warn!("A comment was posted, but its draft stayed: {}", e.message);
+        }
+        sent.comments += 1;
+    }
+    for (id, file) in files {
+        if let Err(e) = crate::gitlab::comment_on_file(api, repo, number, &refs, file).await {
+            let what = format!("The comment on {} wasn't posted (it and the next ones are still drafts)", file.path);
             return stop(sent, &what, e);
         }
         if let Err(e) = db.remove_draft(key, *id) {
@@ -384,15 +447,15 @@ pub async fn review_check_sent(
     if let Some(only) = &review.only {
         drafts.retain(|d| only.contains(&d.id));
     }
-    let (on_lines, loose): (Vec<&Draft>, Vec<&Draft>) =
-        drafts.iter().partition(|d| d.path.is_some() && d.line.is_some() && !review.outside.contains(&d.id));
+    // The comments on files go after the review, one by one: those still drafts are sent again with the next send
+    let (on_lines, _, loose) = sort_drafts(&drafts, &review.outside);
     let text = review_text(&review.body, &loose);
     let token = token_of(&connector.id)?;
     let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
     let Some(url) = crate::github::find_review(&api, &repo, number, &review.head_sha, review.verdict, &text).await? else {
         return Ok(None);
     };
-    let ids: Vec<i64> = drafts.iter().map(|d| d.id).collect();
+    let ids: Vec<i64> = on_lines.iter().chain(&loose).map(|d| d.id).collect();
     if let Err(e) = db.remove_drafts(&key, &ids) {
         log::warn!("The review was sent, but its drafts stayed: {}", e.message);
     }
@@ -487,6 +550,20 @@ pub async fn pr_comment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_drafts_by_where_they_go() {
+        let line = Draft { id: 1, path: Some("a.rs".into()), line: Some(3), ..Draft::default() };
+        let file = Draft { id: 2, path: Some("a.rs".into()), ..Draft::default() };
+        let general = Draft { id: 3, ..Draft::default() };
+        let gone = Draft { id: 4, path: Some("b.rs".into()), ..Draft::default() };
+        let drafts = [line, file, general, gone];
+        let ids = |d: Vec<&Draft>| d.iter().map(|d| d.id).collect::<Vec<_>>();
+        let (on_lines, on_files, loose) = sort_drafts(&drafts, &[4]);
+        assert_eq!((ids(on_lines), ids(on_files), ids(loose)), (vec![1], vec![2], vec![3, 4]));
+        // A comment on a file the diff no longer has goes in the text, under the file's name
+        assert_eq!(review_text("", &[&drafts[3]]), "**b.rs**\n\n");
+    }
 
     #[test]
     fn puts_loose_drafts_in_the_reviews_text() {

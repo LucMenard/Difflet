@@ -397,6 +397,26 @@ fn discussion(refs: &DiffRefs, comment: &LineComment<'_>) -> Value {
     body
 }
 
+/// A discussion on a whole file of the merge request's version: a file position, which older GitLab servers refuse
+pub async fn comment_on_file(api: &Api<'_>, repo: &str, number: u64, refs: &DiffRefs, comment: &crate::review::FileComment<'_>) -> Result<()> {
+    let url = format!("{}/projects/{}/merge_requests/{number}/discussions", api.connector.api(), project(repo));
+    api.send(Method::POST, &url, Some(&file_discussion(refs, comment))).await.map(drop)
+}
+
+fn file_discussion(refs: &DiffRefs, comment: &crate::review::FileComment<'_>) -> Value {
+    json!({
+        "body": comment.body,
+        "position": {
+            "position_type": "file",
+            "base_sha": refs.base,
+            "start_sha": refs.start,
+            "head_sha": refs.head,
+            "old_path": comment.old_path.unwrap_or(comment.path),
+            "new_path": comment.path,
+        }
+    })
+}
+
 /// A comment on the merge request as a whole
 pub async fn note(api: &Api<'_>, repo: &str, number: u64, text: &str) -> Result<()> {
     let url = format!("{}/projects/{}/merge_requests/{number}/notes", api.connector.api(), project(repo));
@@ -549,6 +569,13 @@ mod tests {
         let d = discussion(&refs, &range);
         assert_eq!(d["body"], "**Lines 7–9**\n\nx");
         assert_eq!(d["position"]["new_line"], 9);
+        // On a whole file, renamed: by both its paths, with no line
+        let file = crate::review::FileComment { path: "b.rs", old_path: Some("a.rs"), body: "y" };
+        let d = file_discussion(&refs, &file);
+        let p = &d["position"];
+        assert_eq!((p["position_type"].as_str(), p["old_path"].as_str(), p["new_path"].as_str()), (Some("file"), Some("a.rs"), Some("b.rs")));
+        assert!(p.get("new_line").is_none() && p.get("old_line").is_none());
+        assert_eq!(d["body"], "y");
     }
 
     #[test]

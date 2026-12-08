@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Menu } from '@/components/Menu'
 import { api, messageOf, type PrDetail } from '@/lib/api'
 import { autoStatus, isLocalStatus, LOCAL_STATUSES, STATUS_INFO, type LocalStatus } from '@/lib/localStatus'
+import { keyOf } from '@/lib/drag'
 import { useLocalFacts } from '@/lib/queries'
+import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
 const pill = (tone: string) => ({ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` })
@@ -14,8 +16,22 @@ export function StatusMenu({ pr }: { pr: PrDetail }) {
   const queryClient = useQueryClient()
   const asked = useMemo(() => [{ connector: pr.connector, repo: pr.repo, number: pr.number }], [pr.connector, pr.repo, pr.number])
   const facts = useLocalFacts(asked, pr.state === 'OPEN')
-  const [open, setOpen] = useState(false)
+  // Asked from elsewhere (a drop, a command), before it showed or since: opens, once
+  const key = keyOf(pr)
+  const [open, setOpen] = useState(() => useApp.getState().statusMenu === key)
   const trigger = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const take = (wanted: string | null) => {
+      if (wanted !== key) return false
+      useApp.getState().openStatusMenu(null)
+      trigger.current?.focus()
+      return true
+    }
+    take(useApp.getState().statusMenu)
+    return useApp.subscribe((s) => {
+      if (take(s.statusMenu)) setOpen(true)
+    })
+  }, [key])
   const set = useMutation({
     mutationFn: (status: LocalStatus | null) => api.setLocalStatus(pr, status),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['local-statuses'] }),

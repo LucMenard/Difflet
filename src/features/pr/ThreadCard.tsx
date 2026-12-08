@@ -146,18 +146,41 @@ export function ThreadCard({
   }
   // Where it can be dropped: what the buttons of this card do
   const targets = (): DropTarget[] => [
-    ...(ready ? [{ id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'What it is about and how to answer it', tone: 'agents', run: () => explain({ kind: 'thread', thread }) } satisfies DropTarget] : []),
+    ...(ready
+      ? [
+          {
+            id: 'explain',
+            name: 'Explain it',
+            help: 'What it is about and how to answer it',
+            tone: 'agents',
+            icon: 'explain',
+            sprocket: true,
+            run: () => explain({ kind: 'thread', thread }),
+          } satisfies DropTarget,
+        ]
+      : []),
     ...(ready && offer
-      ? [{ id: 'fix', group: 'Sprocket agents', name: 'Ask an agent to fix it', help: 'It changes the checkout: you read the change, then push it', tone: 'agents', off: offer.off, run: askFix } satisfies DropTarget]
+      ? [
+          {
+            id: 'fix',
+            name: 'Ask an agent to fix it',
+            help: 'It changes the checkout: you read the change, then push it',
+            tone: 'change',
+            icon: 'fix',
+            sprocket: true,
+            off: offer.off,
+            run: askFix,
+          } satisfies DropTarget,
+        ]
       : []),
     ...(canReply
       ? [
           {
             id: 'reply',
-            group: 'Thread',
             name: 'Reply',
             help: 'Opens the box to answer it',
             tone: 'review',
+            icon: 'reply',
             run: () => {
               setChosen(true)
               setReplying(true)
@@ -165,7 +188,7 @@ export function ThreadCard({
           } satisfies DropTarget,
         ]
       : []),
-    ...(link ? [{ id: 'browser', group: 'Thread', name: 'Open in the browser', help: 'On its host', tone: 'plain', run: () => openLink(link) } satisfies DropTarget] : []),
+    ...(link ? [{ id: 'browser', name: 'Open in the browser', help: 'On its host', tone: 'plain', icon: 'browser', run: () => openLink(link) } satisfies DropTarget] : []),
   ]
   return (
     <div className={dragging ? 'flex flex-col gap-2 font-sans opacity-45' : 'flex flex-col gap-2 font-sans'} data-thread={thread.id}>

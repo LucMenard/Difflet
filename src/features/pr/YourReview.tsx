@@ -113,8 +113,8 @@ function PublishDialog({
   const sending = drafts.filter((d) => !skipped.has(d.id))
   const inText = sending.filter((d) => !d.path || outside.includes(d.id)).length
   const onLines = sending.length - inText
-  // The files say which lines the diff still shows. Without a comment on a line there is nothing to wait for
-  const waiting = !filesKnown && sending.some((d) => d.path && d.line)
+  // The files say which lines and files the diff still shows. Without a comment on either there is nothing to wait for
+  const waiting = !filesKnown && sending.some((d) => d.path)
   const empty = verdict !== 'approve' && !summary.trim() && sending.length === 0
   const needsText = verdict === 'requestChanges' && !summary.trim() && inText === 0
   const blocked = waiting || empty || needsText
@@ -203,7 +203,7 @@ function PublishDialog({
                         className="mt-1"
                         checked={!skipped.has(d.id)}
                         disabled={busy}
-                        aria-label={`Publish the comment${d.path ? ` on ${d.path} ${linesText(d)}` : ''}`}
+                        aria-label={`Publish the comment${d.path ? ` on ${d.path} ${linesText(d) || 'as a whole'}` : ''}`}
                         onChange={(e) =>
                           setSkipped((s) => {
                             const next = new Set(s)
@@ -215,7 +215,7 @@ function PublishDialog({
                       />
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          {d.path && d.line ? (
+                          {d.path ? (
                             <button
                               type="button"
                               className="truncate font-mono underline-offset-2 hover:underline"
@@ -224,7 +224,7 @@ function PublishDialog({
                                 showInDiff(d.path!, d.line, d.side)
                               }}
                             >
-                              {d.path} · {linesText(d)}
+                              {d.path} · {linesText(d) || 'the whole file'}
                             </button>
                           ) : (
                             <span>On the whole pull request</span>
@@ -315,7 +315,9 @@ export function YourReview({ state, pr }: { state: PrState; pr: PrDetail }) {
     const start = rowAt(rows, d.startSide ?? d.side, d.startLine)
     return start >= 0 && start < end && hunkOf(rows, start) === hunkOf(rows, end)
   }
-  const outside = filesKnown ? list.filter((d) => d.path && d.line && (filesFailed || !placed(d))).map((d) => d.id) : []
+  // A comment on a whole file goes on it while the pull request still changes it
+  const changed = (path: string) => (state.files.data ?? []).some((f) => f.path === path)
+  const outside = filesKnown ? list.filter((d) => d.path && (filesFailed || (d.line ? !placed(d) : !changed(d.path)))).map((d) => d.id) : []
   const open = pr.state === 'OPEN'
   const verdicts = verdictsFor(gitlab)
   // Never on a closed pull request, however the dialog was asked for

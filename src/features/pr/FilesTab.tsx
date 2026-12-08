@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, ChevronRight, MessageCircleQuestion, MessageSquare } from 'lucide-react'
+import { ChevronDown, ChevronRight, MessageCircleQuestion, MessageSquare, MessageSquarePlus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Resizer } from '@/components/Resizer'
 import { Spinner } from '@/components/Spinner'
@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { dragSource } from '@/features/drag/source'
 import { api, messageOf, type PrDetail, type PrFile } from '@/lib/api'
 import { markOf } from '@/lib/diff'
-import { dragKey, type Dragged } from '@/lib/drag'
+import { dragKey, type Dragged, type DropTarget } from '@/lib/drag'
 import { useLayout } from '@/lib/layout'
 import { prKey, useConnectors, useDrafts, useItemQuestions, useViewed } from '@/lib/queries'
 import { useApp } from '@/lib/store'
@@ -15,6 +15,8 @@ import { useCodeColours } from '@/lib/codeColours'
 import { languageOf } from '@/lib/syntax'
 import { cn } from '@/lib/utils'
 import { DiffView, type Selection } from './DiffView'
+import { FileComments } from './FileComments'
+import { useFixOffer } from './fixOffer'
 import { MarkdownDiff } from './MarkdownDiff'
 import type { usePr } from './usePr'
 
@@ -86,6 +88,14 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
   const explain = useApp((s) => s.explain)
   const focus = useApp((s) => s.focus)
   const clearFocus = useApp((s) => s.clearFocus)
+  // The file whose comment box is open, for a comment on the whole file
+  const fileComment = useApp((s) => s.fileComment)
+  const commentOnFile = useApp((s) => s.commentOnFile)
+  // Ask for a change, kept to one file, where Sprocket offers it on an open pull request of the repository itself
+  const askChange = useApp((s) => s.askChange)
+  const fixOffer = useFixOffer()
+  const prOpen = pr.state === 'OPEN'
+  const changeOffer = prOpen && !pr.crossRepository ? fixOffer : null
   const diffMode = useLayout((s) => s.diffMode)
   const setDiffMode = useLayout((s) => s.setDiffMode)
   const fileW = useLayout((s) => s.fileW)
@@ -200,12 +210,45 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
     title: f.path,
     subtitle: 'One file of the pull request',
     targets: [
-      ...(ready
-        ? [{ id: 'explain', group: 'Sprocket agents', name: 'Explain this file', help: 'What changed in it and why it matters', tone: 'agents' as const, run: () => explain({ kind: 'file', path: f.path }) }]
+      ...(changeOffer
+        ? [
+            {
+              id: 'change',
+              name: 'Ask for a change',
+              help: 'An agent edits this file only. You say what, and where it works.',
+              tone: 'change',
+              icon: 'change',
+              sprocket: true,
+              off: changeOffer.off,
+              run: () => askChange(pr, false, { file: f.path }),
+            } satisfies DropTarget,
+          ]
         : []),
+      ...(ready
+        ? [
+            {
+              id: 'explain',
+              name: 'Explain this file',
+              help: 'What changed in it, and why it matters',
+              tone: 'agents',
+              icon: 'explain',
+              sprocket: true,
+              run: () => explain({ kind: 'file', path: f.path }),
+            } satisfies DropTarget,
+          ]
+        : []),
+      {
+        id: 'comment',
+        name: 'Comment on the file',
+        help: 'A comment on the whole file, published with your review',
+        tone: 'review',
+        icon: 'comment',
+        off: prOpen ? undefined : 'This pull request is closed',
+        run: () => commentOnFile(f.path),
+      },
       isViewed(f)
-        ? { id: 'viewed', group: 'Files', name: 'Mark as not viewed', help: 'Its diff unfolds again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: false }) }
-        : { id: 'viewed', group: 'Files', name: 'Mark as viewed', help: 'Kept in LeafDiff; a file that changes is to view again', tone: 'plain', run: () => setViewed.mutate({ file: f, on: true }) },
+        ? { id: 'viewed', name: 'Mark as not viewed', help: 'Its diff unfolds again', tone: 'plain', icon: 'viewed', run: () => setViewed.mutate({ file: f, on: false }) }
+        : { id: 'viewed', name: 'Mark as viewed', help: 'Tick it off and fold it in the diff', tone: 'plain', icon: 'viewed', run: () => setViewed.mutate({ file: f, on: true }) },
     ],
   })
 
@@ -345,9 +388,16 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
             {diffMode === 'one' && one && (
               <div className="overflow-hidden rounded-[14px] bg-muted">
                 <div className="flex items-center gap-3 border-b px-3 py-1.5">
-                  <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{one.path}</span>
+                  <span {...dragSource(() => fileDrag(one), one.path)} title="Drag to ask for a change, explain, comment or mark it viewed" className="min-w-0 flex-1 cursor-grab truncate font-mono text-[length:var(--code-size)] active:cursor-grabbing">
+                    {one.path}
+                  </span>
                   {sourceSwitch(one)}
                   <ThreadCount count={openThreads.get(one.path) ?? 0} />
+                  {pr.state === 'OPEN' && (
+                    <Button size="icon-xs" variant="ghost" title="Comment on the whole file" aria-label={`Comment on ${one.path}`} onClick={() => commentOnFile(one.path)}>
+                      <MessageSquarePlus />
+                    </Button>
+                  )}
                   {ready && (
                     <Button size="xs" variant="ghost" onClick={() => explain({ kind: 'file', path: one.path })}>
                       <MessageCircleQuestion /> Explain this file
@@ -355,6 +405,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                   )}
                   <ViewedBox viewed={isViewed(one)} onChange={(on) => setViewed.mutate({ file: one, on })} label={`${one.path} viewed`} />
                 </div>
+                <FileComments id={id} path={one.path} drafts={myDrafts} composing={fileComment === one.path} onClose={() => commentOnFile(null)} />
                 {isRendered(one) ? <MarkdownDiff rows={diffs.get(one.path) ?? []} /> : diffOf(one)}
               </div>
             )}
@@ -373,11 +424,18 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                       >
                         {folded ? <ChevronRight /> : <ChevronDown />}
                       </Button>
-                      <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{f.path}</span>
+                      <span {...dragSource(() => fileDrag(f), f.path)} title="Drag to ask for a change, explain, comment or mark it viewed" className="min-w-0 flex-1 cursor-grab truncate font-mono text-[length:var(--code-size)] active:cursor-grabbing">
+                        {f.path}
+                      </span>
                       {sourceSwitch(f)}
                       <ThreadCount count={openThreads.get(f.path) ?? 0} />
                       {marked.has(f.path) && <span role="img" aria-label="Has comments or findings" className="size-1.5 shrink-0 rounded-full bg-[var(--brand)]" />}
                       <Stat file={f} />
+                      {pr.state === 'OPEN' && (
+                        <Button size="icon-xs" variant="ghost" title="Comment on the whole file" aria-label={`Comment on ${f.path}`} onClick={() => commentOnFile(f.path)}>
+                          <MessageSquarePlus />
+                        </Button>
+                      )}
                       {ready && (
                         <Button size="icon-xs" variant="ghost" title="Explain this file" aria-label={`Explain ${f.path}`} onClick={() => explain({ kind: 'file', path: f.path })}>
                           <MessageCircleQuestion />
@@ -385,6 +443,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                       )}
                       <ViewedBox viewed={isViewed(f)} onChange={(on) => setViewed.mutate({ file: f, on })} label={`${f.path} viewed`} />
                     </div>
+                    <FileComments id={id} path={f.path} drafts={myDrafts} composing={fileComment === f.path} onClose={() => commentOnFile(null)} />
                     {!folded && (isRendered(f) ? <MarkdownDiff rows={diffs.get(f.path) ?? []} /> : diffOf(f))}
                   </div>
                 )

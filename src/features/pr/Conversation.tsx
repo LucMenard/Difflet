@@ -1,15 +1,19 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, GripVertical } from 'lucide-react'
 import { useState } from 'react'
 import { Markdown } from '@/components/Markdown'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
+import { dragSource, useDragging } from '@/features/drag/source'
 import { api, messageOf, type Note, type PrDetail, type PrId, type Run } from '@/lib/api'
 import { badgeOf, convMeta, entries, noteTone, verdictText, withQuote, type ConvFilter, type Entry } from '@/lib/conversation'
 import { ago } from '@/lib/dates'
+import type { DropTarget } from '@/lib/drag'
 import { openLink } from '@/lib/links'
-import { prKey, useConnectors } from '@/lib/queries'
+import { prKey, useConnectors, useSprocketReady } from '@/lib/queries'
+import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { useFixOffer } from './fixOffer'
 import { showInDiff } from './places'
 import { Avatar, QuotePreview, ThreadCard, type Quote } from './ThreadCard'
 
@@ -47,8 +51,46 @@ function EventLine({ who, text, at, tone, url }: { who: string | null; text: str
 function CommentCard({ note, pr, onQuote }: { note: Note; pr: PrDetail; onQuote: (q: Quote) => void }) {
   const badge = badgeOf(note.author, note.bot, pr)
   const link = note.url && /^https:\/\//i.test(note.url) ? note.url : null
+  const key = `note:${note.id}`
+  const dragging = useDragging(key)
+  // Ask for a change, with the comment as the request: where Sprocket offers it, on an open pull request of the repository
+  const ready = useSprocketReady()
+  const offer = useFixOffer()
+  const changeOffer = ready && pr.state === 'OPEN' && !pr.crossRepository ? offer : null
+  const askChange = () => useApp.getState().askChange(pr, false, { words: note.body, from: note.author })
+  // Where it can be dropped: what the buttons of this card do
+  const targets = (): DropTarget[] => [
+    { id: 'quote', name: 'Quote in a reply', help: 'Put the comment above your next comment', tone: 'plain', icon: 'quote', run: () => onQuote({ who: note.author, text: note.body }) },
+    ...(changeOffer
+      ? [
+          {
+            id: 'change',
+            name: 'Ask for a change',
+            help: 'The comment becomes the request sent to the agent',
+            tone: 'change',
+            icon: 'change',
+            sprocket: true,
+            off: changeOffer.off,
+            run: askChange,
+          } satisfies DropTarget,
+        ]
+      : []),
+  ]
   return (
-    <div className="flex gap-3 rounded-[14px] bg-muted px-3.5 py-3">
+    <div className={cn('flex gap-3 rounded-[14px] bg-muted px-3.5 py-3', dragging && 'opacity-45')} data-note={note.id}>
+      {/* Only the grip drags, so what people wrote can still be selected */}
+      <span
+        {...dragSource(
+          () => ({ kind: 'item', key, title: `Comment by ${note.author ?? 'someone'}`, subtitle: note.body.slice(0, 120), targets: targets() }),
+          link ?? note.body.slice(0, 200),
+          (grip) => grip.closest('[data-note]'),
+        )}
+        title="Drag to quote it or turn it into a change"
+        aria-hidden
+        className="-mr-1.5 -ml-1.5 flex h-7 shrink-0 cursor-grab items-center text-muted-foreground/50 hover:text-foreground active:cursor-grabbing"
+      >
+        <GripVertical className="size-3.5" />
+      </span>
       <Avatar login={note.author} />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="flex flex-wrap items-center gap-2 text-[0.8125rem]">
@@ -60,6 +102,11 @@ function CommentCard({ note, pr, onQuote }: { note: Note; pr: PrDetail; onQuote:
             <Button size="xs" variant="ghost" className="h-6 px-2" title="Quote it in your comment" onClick={() => onQuote({ who: note.author, text: note.body })}>
               Quote
             </Button>
+            {changeOffer && (
+              <Button size="xs" variant="ghost" className="h-6 px-2" disabled={!!changeOffer.off} title={changeOffer.off ?? 'Ask an agent for a change, with this comment as the request'} onClick={askChange}>
+                Ask for a change
+              </Button>
+            )}
             {link && (
               <Button size="icon-xs" variant="ghost" className="size-6" title="Open in the browser" aria-label="Open in the browser" onClick={() => openLink(link)}>
                 <ExternalLink />
