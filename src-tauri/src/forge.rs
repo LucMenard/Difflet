@@ -457,6 +457,8 @@ pub struct PrSummary {
     pub checks: Option<String>,
     /// The list itself says it can't merge for conflicts (GitLab's); GitHub's conflicts come from `pr_checks`
     pub conflicts: bool,
+    /// Its head commit, when the list itself says (GitLab's); GitHub's comes from `pr_checks`
+    pub head_sha: Option<String>,
 }
 
 /// What a host says of a listed pull request beyond the list: its checks, its reviews, whether it merges cleanly
@@ -470,6 +472,8 @@ pub struct PrState {
     pub review: Option<String>,
     /// `MERGEABLE`, `CONFLICTING`, or `UNKNOWN` while GitHub works it out. None when the host didn't say.
     pub mergeable: Option<String>,
+    /// Its head commit: a review published at an older one is no longer done
+    pub head_sha: Option<String>,
 }
 
 /// The states of pull requests, by `repo#number`
@@ -1148,6 +1152,7 @@ mod tests {
             labels: Vec::new(),
             checks: None,
             conflicts: false,
+            head_sha: None,
         };
         let kept = once(vec![pr("acme/shop", 1), pr("acme/shop", 2), pr("Acme/Shop", 1), pr("acme/infra", 1)]);
         assert_eq!(kept.iter().map(|p| (p.repo.as_str(), p.number)).collect::<Vec<_>>(), vec![("acme/shop", 1), ("acme/shop", 2), ("acme/infra", 1)]);

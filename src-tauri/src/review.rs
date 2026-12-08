@@ -289,6 +289,7 @@ pub async fn review_submit(
             if let Err(e) = db.remove_drafts(&key, &ids) {
                 log::warn!("The review was sent, but its drafts stayed: {}", e.message);
             }
+            crate::status::published(&db, &key, &review.head_sha);
             Ok(Sent { comments: lines.len(), text_sent: true, verdict_sent: true, url, failed: None })
         }
         Kind::Gitlab => submit_gitlab(&api, &db, &key, &repo, number, &review, &text, &comments, &loose).await,
@@ -351,6 +352,7 @@ async fn submit_gitlab(
     }
     sent.text_sent = true;
     sent.verdict_sent = true;
+    crate::status::published(db, key, &review.head_sha);
     Ok(sent)
 }
 
@@ -394,6 +396,7 @@ pub async fn review_check_sent(
     if let Err(e) = db.remove_drafts(&key, &ids) {
         log::warn!("The review was sent, but its drafts stayed: {}", e.message);
     }
+    crate::status::published(&db, &key, &review.head_sha);
     Ok(Some(Sent { comments: on_lines.len(), text_sent: true, verdict_sent: true, url: (!url.is_empty()).then_some(url), failed: None }))
 }
 

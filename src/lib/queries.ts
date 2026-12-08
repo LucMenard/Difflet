@@ -1,7 +1,7 @@
 // The data the screens read, through TanStack Query: what to poll and how often.
-import { useQueries, useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
-import { api, type Connector, type ListTab, type PrId, type PrStates, type PrSummary, type Run, type Workflow } from './api'
+import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
+import { api, type Connector, type ListTab, type LocalFacts, type PrId, type PrStates, type PrSummary, type Run, type Workflow } from './api'
 import { followedRepos, toCheck, type Checks } from './listing'
 
 export function useConnectors() {
@@ -213,3 +213,52 @@ export function useQuestion(id: string | undefined) {
     refetchInterval: (query) => (query.state.data?.state === 'running' && !query.state.error ? 1000 : false),
   })
 }
+
+/** What the local statuses are worked out from changes when these do: drafts, dismissed findings, runs */
+const STATUS_SOURCES = new Set(['drafts', 'dismissed', 'runs'])
+
+/**
+ * What LeafDiff knows of each pull request listed, for its local status (`localStatus.ts`), by `connector/repo#number`.
+ * While Sprocket answers, the runs LeafDiff started are asked after every half minute; a miss keeps what was known.
+ */
+export function useLocalFacts(prs: Pick<PrSummary, 'connector' | 'repo' | 'number'>[], enabled: boolean): Record<string, LocalFacts> {
+  const queryClient = useQueryClient()
+  const sprocket = useSprocketReady()
+  const asked = useMemo(() => prs.map((p) => ({ connector: p.connector, repo: p.repo, number: p.number })), [prs])
+  const keys = useMemo(() => asked.map((p) => `${p.connector}/${p.repo}#${p.number}`).sort(), [asked])
+
+  useEffect(() => {
+    if (!enabled) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || !STATUS_SOURCES.has(String(event.query.queryKey[0]))) return
+      clearTimeout(timer)
+      timer = setTimeout(() => void queryClient.invalidateQueries({ queryKey: ['local-statuses'] }), 300)
+    })
+    return () => {
+      clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [enabled, queryClient])
+
+  useQuery({
+    queryKey: ['runs-refresh'],
+    queryFn: async () => {
+      const changed = await api.runsRefresh()
+      if (changed) void queryClient.invalidateQueries({ queryKey: ['local-statuses'] })
+      return changed
+    },
+    enabled: enabled && sprocket,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+  const facts = useQuery({
+    queryKey: ['local-statuses', keys],
+    queryFn: () => api.localStatuses(asked),
+    enabled: enabled && asked.length > 0,
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+  })
+  return facts.data ?? NO_FACTS
+}
+const NO_FACTS: Record<string, LocalFacts> = {}

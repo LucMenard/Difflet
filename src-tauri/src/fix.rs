@@ -337,6 +337,7 @@ pub async fn fix_start(
     match sprocket::send(&http, &sprocket::connection()?, Method::POST, "/v1/runs", Some(body)).await {
         Ok(run) => {
             db.set_fix(&key, run["id"].as_str(), &checkout.head_sha, &fix.item, &title)?;
+            crate::status::started(&db, &key, &run, "fix");
             Ok(run)
         }
         Err(e) => {

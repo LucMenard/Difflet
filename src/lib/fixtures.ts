@@ -93,6 +93,8 @@ const others: PrSummary[] = [
   ),
 )
 let lateAsked = false
+/** The local statuses set by hand, by `connector/repo#number` */
+const manualStatus: Record<string, string | null> = {}
 /** The head of #412 once its branch was updated from main */
 let updatedHead: string | null = null
 /** What GitHub says of each when asked: one of each standing in acme/shop */
@@ -556,7 +558,7 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
             lateAsked = true
             return [key, { ...state, mergeable: 'UNKNOWN' }]
           }
-          return [key, state]
+          return [key, { ...state, headSha: key === 'acme/shop#401' ? SHA : null }]
         })
       return { prs: Object.fromEntries(prs), reviews: !plain }
     }
@@ -569,6 +571,31 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       const pr = list.find((p) => p.number === args.number && p.connector === args.connector) ?? list[1]
       return { ...detail, ...pr, state: 'OPEN', threads: [], conversation: [], checks: pr.connector === 'c2' ? 'PENDING' : null, reviewers: [], additions: 0, deletions: 0 }
     }
+    case 'local_statuses': {
+      // One of each: #412 has findings to read (or comments drafted), #88 a review running, !57 a review published,
+      // #409 a review that failed, #401 a review published before new commits. `?statuses=off`: LeafDiff knows nothing
+      if (param('statuses') === 'off') return {}
+      const none = { drafts: 0, manual: null, publishedHead: null, active: null, review: null }
+      const known: Record<number, object> = {
+        412: drafts.length > 0 ? { drafts: drafts.length } : { review: { state: 'passed', findings: 3, dismissed: 0 } },
+        88: { active: 'running' },
+        57: { publishedHead: SHA },
+        409: { review: { state: 'failed', findings: 0, dismissed: 0 } },
+        401: { publishedHead: 'e'.repeat(40) },
+      }
+      const prs = args.prs as { connector: string; repo: string; number: number }[]
+      return Object.fromEntries(
+        prs.map((p) => {
+          const key = `${p.connector}/${p.repo}#${p.number}`
+          return [key, { ...none, ...known[p.number], manual: manualStatus[key] ?? null }]
+        }),
+      )
+    }
+    case 'set_local_status':
+      manualStatus[`${args.connector}/${args.repo}#${args.number}`] = (args.status as string | null) ?? null
+      return null
+    case 'runs_refresh':
+      return false
     case 'pr_behind': {
       // `?behind=conflict`: it conflicts with main; `?behind=0`: up to date. GitLab's merge requests rebase only
       if (args.number !== 412) return { behind: 0, conflicts: false, headSha: SHA, baseRef: 'main', methods: ['merge', 'rebase'] }

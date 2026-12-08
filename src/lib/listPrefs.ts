@@ -3,6 +3,7 @@
 import { create } from 'zustand'
 import type { ListTab } from './api'
 import { NO_FILTERS, ORDERS, STANDINGS, type Filters, type Order, type Standing } from './listing'
+import { isLocalStatus } from './localStatus'
 
 interface Prefs {
   tab: ListTab
@@ -40,6 +41,7 @@ function load(): Prefs {
           authors: strings(f.authors),
           ci: f.ci === 'passing' || f.ci === 'failing' || f.ci === 'running' || f.ci === 'none' ? f.ci : 'any',
           standings: strings(f.standings).filter((s): s is Standing => (STANDINGS as string[]).includes(s)),
+          statuses: strings(f.statuses).filter(isLocalStatus),
           hideDrafts: f.hideDrafts === true,
         },
       }
