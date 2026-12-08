@@ -223,12 +223,34 @@ export function useQuestion(id: string | undefined) {
 const STATUS_SOURCES = new Set(['drafts', 'dismissed', 'runs'])
 
 /**
+ * While Sprocket answers, the runs LeafDiff started are asked after every half minute, whatever is on screen: a change
+ * to push by itself is pushed once its agent is done. What was learnt refreshes the local statuses.
+ */
+export function useRunsRefresh() {
+  const queryClient = useQueryClient()
+  const sprocket = useSprocketReady()
+  useQuery({
+    queryKey: ['runs-refresh'],
+    queryFn: async () => {
+      const changed = await api.runsRefresh()
+      if (changed) {
+        void queryClient.invalidateQueries({ queryKey: ['local-statuses'] })
+        void queryClient.invalidateQueries({ queryKey: ['fix'] })
+      }
+      return changed
+    },
+    enabled: sprocket,
+    refetchInterval: 30_000,
+    retry: false,
+  })
+}
+
+/**
  * What LeafDiff knows of each pull request listed, for its local status (`localStatus.ts`), by `connector/repo#number`.
- * While Sprocket answers, the runs LeafDiff started are asked after every half minute; a miss keeps what was known.
+ * A miss keeps what was known.
  */
 export function useLocalFacts(prs: Pick<PrSummary, 'connector' | 'repo' | 'number'>[], enabled: boolean): Record<string, LocalFacts> {
   const queryClient = useQueryClient()
-  const sprocket = useSprocketReady()
   const asked = useMemo(() => prs.map((p) => ({ connector: p.connector, repo: p.repo, number: p.number })), [prs])
   const keys = useMemo(() => asked.map((p) => `${p.connector}/${p.repo}#${p.number}`).sort(), [asked])
 
@@ -246,17 +268,6 @@ export function useLocalFacts(prs: Pick<PrSummary, 'connector' | 'repo' | 'numbe
     }
   }, [enabled, queryClient])
 
-  useQuery({
-    queryKey: ['runs-refresh'],
-    queryFn: async () => {
-      const changed = await api.runsRefresh()
-      if (changed) void queryClient.invalidateQueries({ queryKey: ['local-statuses'] })
-      return changed
-    },
-    enabled: enabled && sprocket,
-    refetchInterval: 30_000,
-    retry: false,
-  })
   const facts = useQuery({
     queryKey: ['local-statuses', keys],
     queryFn: () => api.localStatuses(asked),

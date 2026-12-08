@@ -110,6 +110,7 @@ pub fn run() {
             fix::fix_change,
             fix::fix_push,
             fix::fix_discard,
+            fix::fix_close,
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

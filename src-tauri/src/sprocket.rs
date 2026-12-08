@@ -363,7 +363,7 @@ pub async fn sprocket_start_review(
     let waiting = connector_for(&db, &pr.connector, &pr.repo, pr.number)?;
     let key = pr_key(&waiting, &pr.repo, pr.number);
     let _one_at_a_time = working.claim(&key)?;
-    if db.fix(&key)?.is_some() {
+    if db.fix(&key)?.is_some_and(|f| f.pushed_sha.is_none()) {
         return Err(AppError::new("fixPending", "A fix is going or waiting on this pull request: push or discard it first"));
     }
     let (connector, checkout) = review.pull_request.checkout(&db, review.busy).await?;

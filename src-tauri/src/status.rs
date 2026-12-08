@@ -189,11 +189,18 @@ fn states_of(list: &Value) -> HashMap<String, (String, Option<u64>)> {
 
 /// Asks Sprocket how the runs LeafDiff started and hasn't seen end are doing, and keeps it. Its list holds every run
 /// still going, so one missing from it has ended. Whether anything changed.
+/// Then pushes the changes asked to be pushed when their agent is done, now that it is.
 #[tauri::command]
-pub async fn runs_refresh(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'_, Db>) -> Result<bool> {
+pub async fn runs_refresh(
+    http: tauri::State<'_, SprocketHttp>,
+    forge_http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, crate::forge::Cache>,
+    db: tauri::State<'_, Db>,
+    working: tauri::State<'_, crate::fix::Working>,
+) -> Result<bool> {
     let going = db.going_runs()?;
     if going.is_empty() {
-        return Ok(false);
+        return crate::fix::push_ended(&forge_http, &cache, &db, &working).await;
     }
     let list = sprocket::send(&http, &sprocket::connection()?, Method::GET, "/v1/runs", None).await?;
     if !list.is_array() {
@@ -207,6 +214,7 @@ pub async fn runs_refresh(http: tauri::State<'_, SprocketHttp>, db: tauri::State
             None => db.set_run(&id, "ended", None)?,
         };
     }
+    changed |= crate::fix::push_ended(&forge_http, &cache, &db, &working).await?;
     Ok(changed)
 }
 
@@ -219,6 +227,36 @@ mod tests {
 
     fn at(db: &Db, sql: &str) {
         db.with(|c| c.execute_batch(sql)).unwrap();
+    }
+
+    #[test]
+    fn finds_the_changes_to_push_once_their_agent_is_done() {
+        use crate::db::ToPush;
+        let db = Db::memory();
+        let sha = "a".repeat(40);
+        db.set_fix(PR, Some("r9"), &sha, "change", "Pin the digest").unwrap();
+        db.add_run(PR, "r9", "fix").unwrap();
+        // Not asked to push by itself
+        db.set_run("r9", "passed", None).unwrap();
+        assert!(db.fixes_to_push().unwrap().is_empty());
+        db.set_fix_push(PR, Some(("c1", "acme/shop", 1, true))).unwrap();
+        let fix = db.fix(PR).unwrap().unwrap();
+        assert!(fix.push_when_done && fix.mine && fix.push_note.is_none());
+        assert_eq!(
+            db.fixes_to_push().unwrap(),
+            vec![ToPush { pr_key: PR.into(), connector: "c1".into(), repo: "acme/shop".into(), number: 1, state: "passed".into() }]
+        );
+        // Once tried, not again: pushed, or kept with why it wasn't
+        db.set_fix_pushed(PR, Some("The agent changed nothing"), None).unwrap();
+        assert!(db.fixes_to_push().unwrap().is_empty());
+        assert_eq!(db.fix(PR).unwrap().unwrap().push_note.as_deref(), Some("The agent changed nothing"));
+        // Another change on it starts clean, and waits for its own run
+        db.set_fix(PR, Some("r10"), &sha, "change", "Again").unwrap();
+        db.set_fix_push(PR, Some(("c1", "acme/shop", 1, true))).unwrap();
+        db.add_run(PR, "r10", "fix").unwrap();
+        assert!(db.fixes_to_push().unwrap().is_empty());
+        db.set_run("r10", "failed", None).unwrap();
+        assert_eq!(db.fixes_to_push().unwrap()[0].state, "failed");
     }
 
     #[test]

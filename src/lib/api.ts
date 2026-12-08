@@ -335,10 +335,18 @@ export interface Fix {
   runId: string | null
   /** The commit the checkout was at when it started */
   baseSha: string
-  /** What it fixes: `finding:12`, `thread:<id>` */
+  /** What it fixes: `finding:12`, `thread:<id>`; `change` for a change asked in your words */
   item: string
   title: string
   at: string
+  /** LeafDiff pushes the change itself once the agent is done */
+  pushWhenDone: boolean
+  /** The pull request is yours: the push then goes on new commits of its branch */
+  mine: boolean
+  /** Why the change wasn't pushed by itself: it waits here */
+  pushNote: string | null
+  /** The commit the change was pushed as */
+  pushedSha: string | null
 }
 
 export interface ChangedFile {
@@ -361,6 +369,8 @@ export interface FixChange {
   mark: string
   /** Why it can't be pushed from here: it can't be shown whole (content that isn't text, a submodule, too long) */
   blocked: string | null
+  /** The checkout it is in */
+  folder: string
 }
 
 export interface Pushed {
@@ -494,9 +504,24 @@ export const api = {
 
   fix: (id: PrId) => call<Fix | null>('fix_get', { ...id }),
   /** Starts an agent on the checkout; `request` is what it is asked, `item` and `title` what is fixed */
-  fixStart: (fix: { workflow: string; pullRequest: PrRef; startedBy: string; item: string; title: string; request: string }) => call<Run>('fix_start', { fix }),
+  fixStart: (fix: {
+    workflow: string
+    pullRequest: PrRef
+    startedBy: string
+    item: string
+    title: string
+    request: string
+    /** LeafDiff pushes the change once the agent is done */
+    pushWhenDone?: boolean
+    /** On someone else's pull request, said so */
+    notMine?: boolean
+    /** Another change on the one waiting */
+    again?: boolean
+  }) => call<Run>('fix_start', { fix }),
   fixChange: (id: PrId) => call<FixChange>('fix_change', { ...id }),
   /** Commits the change shown (`mark`) and pushes it to the pull request's branch */
   fixPush: (id: PrId, message: string, mark: string) => call<Pushed>('fix_push', { ...id, message, mark }),
   fixDiscard: (id: PrId) => call<void>('fix_discard', { ...id }),
+  /** Forgets a change pushed by itself */
+  fixClose: (id: PrId) => call<void>('fix_close', { ...id }),
 }

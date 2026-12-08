@@ -10,7 +10,7 @@ import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { UpdateNotice } from '@/features/update/UpdateNotice'
 import { itemKey } from '@/lib/items'
 import { useLayout } from '@/lib/layout'
-import { useSprocketReady } from '@/lib/queries'
+import { useRunsRefresh, useSprocketReady } from '@/lib/queries'
 import { useApp } from '@/lib/store'
 import { setTextSize, stepText } from '@/lib/textSize'
 import { cn } from '@/lib/utils'
@@ -24,6 +24,7 @@ export default function App() {
   const sideW = useLayout((s) => s.sideW)
   // Explanations come from Sprocket: without it the panel isn't there
   const sprocketReady = useSprocketReady()
+  useRunsRefresh()
 
   // Ctrl B shows or hides the list, Ctrl K opens the palette, Ctrl , opens Settings; Ctrl + and Ctrl − change the
   // text size, Ctrl 0 puts it back

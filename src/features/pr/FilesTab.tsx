@@ -114,6 +114,12 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
   const select = useCallback((path: string, s: Selection | null) => setSelection(s ? { path, ...s } : null), [])
   const area = useRef<HTMLDivElement>(null)
   const path = current && list.some((f) => f.path === current) ? current : list[0]?.path
+  // The file open, which Ask for a change can keep the agent to
+  const setViewingFile = useApp((s) => s.setViewingFile)
+  useEffect(() => {
+    setViewingFile(path ?? null)
+    return () => setViewingFile(null)
+  }, [path, setViewingFile])
 
   // Without Sprocket there are no findings to show; the dismissed ones are never shown here
   const shown = useMemo(() => {

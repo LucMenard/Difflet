@@ -407,7 +407,7 @@ function Reviews() {
         </select>
         <p className="text-xs text-muted-foreground">
           What Fix starts on a finding or a thread: a workflow of Sprocket that is both offered on pull requests and runs what you ask. Its agent changes the checkout only. You read
-          the change in LeafDiff, and LeafDiff pushes it when you say so. Without such a workflow, there is no Fix.
+          the change in LeafDiff, and LeafDiff pushes it when you say so. Ask for a change starts it too, with your words. Without such a workflow, there is no Fix nor Ask for a change.
         </p>
       </div>
       <form
