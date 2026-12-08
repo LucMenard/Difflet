@@ -413,6 +413,9 @@ export const api = {
   draftRemove: (id: PrId, draftId: number) => call<void>('draft_remove', { ...id, id: draftId }),
   reviewSubmit: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[]; only: number[] }) =>
     call<Sent>('review_submit', { ...id, review }),
+  /** After a send whose answer was lost: the review, if it got there anyway (its drafts are then gone); null if not */
+  reviewCheckSent: (id: PrId, review: { headSha: string; verdict: Verdict; body: string; outside: number[]; only: number[] }) =>
+    call<Sent | null>('review_check_sent', { ...id, review }),
   threadReply: (id: PrId, thread: string, body: string) => call<void>('thread_reply', { ...id, thread, body }),
   threadResolve: (id: PrId, thread: string, resolved: boolean) => call<void>('thread_resolve', { ...id, thread, resolved }),
   /** A comment on the pull request as a whole, posted at once: not part of your review */

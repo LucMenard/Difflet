@@ -354,6 +354,49 @@ async fn submit_gitlab(
     Ok(sent)
 }
 
+/// After a send to GitHub whose answer was lost: whether the review got there anyway. If it did, its drafts go, as
+/// after a send that answered, and it is reported sent; if not, nothing changes and it can be sent again without
+/// making two. The review is looked for as it would have been sent: by you, on that commit, with that verdict and text.
+/// GitLab sends one part at a time and reports what went, so there is nothing to look for there: None.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)] // a Tauri command takes its arguments one by one
+pub async fn review_check_sent(
+    http: tauri::State<'_, reqwest::Client>,
+    cache: tauri::State<'_, Cache>,
+    db: tauri::State<'_, Db>,
+    sending: tauri::State<'_, Sending>,
+    connector: String,
+    repo: String,
+    number: u64,
+    review: Submit,
+) -> Result<Option<Sent>> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    check_sha(&review.head_sha)?;
+    if connector.kind != Kind::Github {
+        return Ok(None);
+    }
+    let key = pr_key(&connector, &repo, number);
+    // Not while it is being sent: the drafts it would remove are the ones going
+    let _one_at_a_time = sending.start(&key)?;
+    let mut drafts = db.drafts(&key)?;
+    if let Some(only) = &review.only {
+        drafts.retain(|d| only.contains(&d.id));
+    }
+    let (on_lines, loose): (Vec<&Draft>, Vec<&Draft>) =
+        drafts.iter().partition(|d| d.path.is_some() && d.line.is_some() && !review.outside.contains(&d.id));
+    let text = review_text(&review.body, &loose);
+    let token = token_of(&connector.id)?;
+    let api = Api { http: &http, cache: &cache, connector: &connector, token: &token };
+    let Some(url) = crate::github::find_review(&api, &repo, number, &review.head_sha, review.verdict, &text).await? else {
+        return Ok(None);
+    };
+    let ids: Vec<i64> = drafts.iter().map(|d| d.id).collect();
+    if let Err(e) = db.remove_drafts(&key, &ids) {
+        log::warn!("The review was sent, but its drafts stayed: {}", e.message);
+    }
+    Ok(Some(Sent { comments: on_lines.len(), text_sent: true, verdict_sent: true, url: (!url.is_empty()).then_some(url), failed: None }))
+}
+
 /// A thread's id as each host gives it: GitHub's GraphQL ids, GitLab's hexadecimal discussion ids
 fn check_thread_id(kind: Kind, id: &str) -> Result<()> {
     let ok = match kind {

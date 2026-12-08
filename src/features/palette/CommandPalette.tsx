@@ -260,7 +260,7 @@ function PaletteForPr({ id, onClose }: { id: PrId; onClose: () => void }) {
     if (state.connected) {
       actions.push({ id: 'explain', title: 'Explain this pull request', sub: 'Ask an agent about it as a whole', icon: MessageCircleQuestion, run: () => explain({ kind: 'pr' }) })
     }
-    if (open) actions.push({ id: 'submit', title: 'Submit review…', sub: 'Comment, approve or request changes', icon: Send, run: () => openSubmit('comment') })
+    if (open) actions.push({ id: 'submit', title: 'Publish review…', sub: 'Publish your comments, approve or request changes', icon: Send, run: () => openSubmit('comment') })
     actions.push(
       tab === 'files'
         ? { id: 'overview', title: 'Show the overview', icon: LayoutList, run: () => setTab('overview') }
