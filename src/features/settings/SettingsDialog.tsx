@@ -1,13 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { open as pickFolder } from '@tauri-apps/plugin-dialog'
-import { Download, FolderGit2, KeyRound, ListChecks, Palette, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { Code, Download, FolderGit2, KeyRound, ListChecks, Palette, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DEFAULT_EXPLAIN_AGENT } from '@/features/explain/useAsk'
 import { UpdateSettings } from '@/features/update/UpdateSettings'
+import { CodeColoursSettings } from './CodeColoursSettings'
+import { Choice, Row } from './rows'
 import { api, inTauri, messageOf, type Connector, type ConnectorKind } from '@/lib/api'
 import { openLink } from '@/lib/links'
 import { fixWorkflows, reviewWorkflows, useConnectors, useRepos, useSettings, useSprocketSession, useWorkflows } from '@/lib/queries'
@@ -22,6 +24,7 @@ const SECTIONS = [
   { id: 'repositories', label: 'Repositories', icon: FolderGit2 },
   { id: 'reviews', label: 'Reviews', icon: ListChecks },
   { id: 'appearance', label: 'Appearance', icon: Palette },
+  { id: 'colours', label: 'Code colours', icon: Code },
   { id: 'updates', label: 'Updates', icon: Download },
 ] as const
 
@@ -429,39 +432,6 @@ function Reviews() {
   )
 }
 
-/** A setting as the V3 card draws it: its name and what it does, the choice on the right */
-function Row({ label, hint, children }: { label: string; hint: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-12 items-center gap-3 rounded-[12px] bg-muted px-3 py-1.5">
-      <div className="flex min-w-0 flex-1 flex-col gap-px">
-        <span className="text-[0.8125rem] font-semibold">{label}</span>
-        <span className="text-xs text-muted-foreground">{hint}</span>
-      </div>
-      {children}
-    </div>
-  )
-}
-
-/** A choice of two or three, pressed one at a time */
-function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div role="radiogroup" aria-label={label} className="flex gap-0.5 rounded-[12px] bg-card p-[3px]">
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          type="button"
-          role="radio"
-          aria-checked={value === v}
-          onClick={() => onChange(v)}
-          className={cn('h-8 rounded-[9px] px-3.5 text-[0.8125rem] font-semibold text-muted-foreground', value === v && 'bg-muted text-foreground shadow-[0_1px_3px_rgba(0,0,0,0.18)]')}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 function Appearance() {
   const theme = useTheme()
   const textSize = useTextSize()
@@ -572,6 +542,7 @@ export function SettingsDialog() {
             {section === 'repositories' && <Repositories />}
             {section === 'reviews' && <Reviews />}
             {section === 'appearance' && <Appearance />}
+            {section === 'colours' && <CodeColoursSettings />}
             {section === 'updates' && <UpdateSettings />}
           </div>
         </div>

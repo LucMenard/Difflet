@@ -11,8 +11,11 @@ import { dragKey, type Dragged } from '@/lib/drag'
 import { useLayout } from '@/lib/layout'
 import { prKey, useConnectors, useDrafts, useItemQuestions, useViewed } from '@/lib/queries'
 import { useApp } from '@/lib/store'
+import { useCodeColours } from '@/lib/codeColours'
+import { languageOf } from '@/lib/syntax'
 import { cn } from '@/lib/utils'
 import { DiffView, type Selection } from './DiffView'
+import { MarkdownDiff } from './MarkdownDiff'
 import type { usePr } from './usePr'
 
 type PrState = ReturnType<typeof usePr>
@@ -27,6 +30,26 @@ const MANY_LINES = 4000
 /** The mark of a file's diff: it changes when the file does, and the file is then to view again */
 function fileMark(f: PrFile): string {
   return markOf(f.patch ?? `${f.status}:${f.additions}:${f.deletions}`)
+}
+
+/** A Markdown file's two views: its lines, where you comment, or formatted */
+function SourceSwitch({ path, rendered, onChange }: { path: string; rendered: boolean; onChange: (rendered: boolean) => void }) {
+  return (
+    <div role="radiogroup" aria-label={`How ${path} shows`} className="flex shrink-0 gap-0.5 rounded-[9px] bg-card p-0.5">
+      {([false, true] as const).map((on) => (
+        <button
+          key={String(on)}
+          type="button"
+          role="radio"
+          aria-checked={rendered === on}
+          onClick={() => onChange(on)}
+          className={cn('h-6 rounded-[7px] px-2 text-xs font-semibold text-muted-foreground', rendered === on && 'bg-muted text-foreground')}
+        >
+          {on ? 'Rendered' : 'Source'}
+        </button>
+      ))}
+    </div>
+  )
 }
 
 function Stat({ file }: { file: PrFile }) {
@@ -77,6 +100,13 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
   const myDrafts = useMemo(() => drafts.data ?? [], [drafts.data])
   const [current, setCurrent] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  // Markdown files: Rendered or Source, as you switched each; the setting for the others
+  const colours = useCodeColours()
+  const [views, setViews] = useState<Record<string, boolean>>({})
+  const isMarkdown = (file: PrFile) => languageOf(file.path, colours.extensions)?.id === 'markdown'
+  const isRendered = (file: PrFile) => isMarkdown(file) && (views[file.path] ?? colours.renderMarkdown)
+  const sourceSwitch = (file: PrFile) =>
+    isMarkdown(file) && <SourceSwitch path={file.path} rendered={isRendered(file)} onChange={(on) => setViews((v) => ({ ...v, [file.path]: on }))} />
   // The lines selected (in one file at a time) and what is typed about them: kept here, so the comment box keeps its
   // text when the selection moves or the diff is read again
   const [selection, setSelection] = useState<({ path: string } & Selection) | null>(null)
@@ -310,6 +340,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
               <div className="overflow-hidden rounded-[14px] bg-muted">
                 <div className="flex items-center gap-3 border-b px-3 py-1.5">
                   <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{one.path}</span>
+                  {sourceSwitch(one)}
                   <ThreadCount count={openThreads.get(one.path) ?? 0} />
                   {ready && (
                     <Button size="xs" variant="ghost" onClick={() => explain({ kind: 'file', path: one.path })}>
@@ -318,7 +349,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                   )}
                   <ViewedBox viewed={isViewed(one)} onChange={(on) => setViewed.mutate({ file: one, on })} label={`${one.path} viewed`} />
                 </div>
-                {diffOf(one)}
+                {isRendered(one) ? <MarkdownDiff rows={diffs.get(one.path) ?? []} /> : diffOf(one)}
               </div>
             )}
             {diffMode === 'all' &&
@@ -337,6 +368,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                         {folded ? <ChevronRight /> : <ChevronDown />}
                       </Button>
                       <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--code-size)]">{f.path}</span>
+                      {sourceSwitch(f)}
                       <ThreadCount count={openThreads.get(f.path) ?? 0} />
                       {marked.has(f.path) && <span role="img" aria-label="Has comments or findings" className="size-1.5 shrink-0 rounded-full bg-[var(--brand)]" />}
                       <Stat file={f} />
@@ -347,7 +379,7 @@ export function FilesTab({ state, pr }: { state: PrState; pr: PrDetail }) {
                       )}
                       <ViewedBox viewed={isViewed(f)} onChange={(on) => setViewed.mutate({ file: f, on })} label={`${f.path} viewed`} />
                     </div>
-                    {!folded && diffOf(f)}
+                    {!folded && (isRendered(f) ? <MarkdownDiff rows={diffs.get(f.path) ?? []} /> : diffOf(f))}
                   </div>
                 )
               })}

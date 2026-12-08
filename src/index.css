@@ -394,6 +394,44 @@
   --sel-bg: color-mix(in srgb, var(--t-r) 16%, transparent);
 }
 
+/* Code colours (canvas "LeafDiff · New features", 4a–4f): property names, strings, numbers, keywords, functions,
+ * comments, punctuation, headings. Soft takes the bright ones 40% of the way to the text colour. */
+:root {
+  --sx-k: #0451A5;
+  --sx-s: #A31515;
+  --sx-n: #0B6E4F;
+  --sx-w: #1B6F87;
+  --sx-f: #795E26;
+  --sx-c: #4F7A3A;
+  --sx-p: #5C6360;
+  --sx-h: #0B4FB3;
+}
+.dark {
+  --sx-k: #9CDCFE;
+  --sx-s: #E0A083;
+  --sx-n: #B5CEA8;
+  --sx-w: #4EC9B0;
+  --sx-f: #DCDCAA;
+  --sx-c: #7FA36B;
+  --sx-p: #A9B0AD;
+  --sx-h: #7CB7F0;
+}
+/* On light, toward the grey of secondary text: toward the text itself would only darken them */
+:root.sx-soft {
+  --sx-k: color-mix(in srgb, #0451A5 65%, var(--mfg));
+  --sx-s: color-mix(in srgb, #A31515 65%, var(--mfg));
+  --sx-n: color-mix(in srgb, #0B6E4F 65%, var(--mfg));
+  --sx-w: color-mix(in srgb, #1B6F87 65%, var(--mfg));
+  --sx-h: color-mix(in srgb, #0B4FB3 65%, var(--mfg));
+}
+.dark.sx-soft {
+  --sx-k: color-mix(in srgb, #7FB4D6 60%, var(--fg));
+  --sx-s: color-mix(in srgb, #C9957C 60%, var(--fg));
+  --sx-n: color-mix(in srgb, #9DBB93 60%, var(--fg));
+  --sx-w: color-mix(in srgb, #5BB5A2 60%, var(--fg));
+  --sx-h: color-mix(in srgb, #7CA6D6 60%, var(--fg));
+}
+
 /* An agent's answer, rendered from Markdown and sanitized */
 .answer {
   line-height: 1.55;

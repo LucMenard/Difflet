@@ -262,6 +262,62 @@ const files: PrFile[] = [
   },
 ]
 
+const changed = (path: string, lines: string[]): PrFile => ({
+  path,
+  previousPath: null,
+  status: 'modified',
+  additions: lines.filter((l) => l.startsWith('+')).length,
+  deletions: lines.filter((l) => l.startsWith('-')).length,
+  patch: lines.join('\n'),
+})
+
+const languageFiles: PrFile[] = [
+  changed('infra/aks/main.tofu', [
+    '@@ -12,6 +12,7 @@ resource "azurerm_kubernetes_cluster" "main" {',
+    '   default_node_pool {',
+    '     name       = "system"',
+    '-    vm_size    = "Standard_D4s_v5"',
+    '+    vm_size    = var.node_size # bigger for inference',
+    '+    node_count = 3',
+    '   }',
+    '   tags = local.tags',
+  ]),
+  changed('charts/inference/templates/deployment.tpl', [
+    '@@ -20,4 +20,4 @@ spec:',
+    '       containers:',
+    '         - name: server',
+    '-          image: "{{ .Values.image.repository }}:1.4.2"',
+    '+          image: "{{ .Values.image.repository }}:{{ .Chart.AppVersion }}"',
+  ]),
+  changed('scripts/Deploy.ps1', [
+    '@@ -1,5 +1,6 @@',
+    ' param([string]$Cluster = "aks-eu")',
+    ' foreach ($ns in @("shop", "inference")) {',
+    '-    Write-Host "Deploying $ns"',
+    '+    Write-Host "Deploying $ns to $Cluster" # one at a time',
+    '+    kubectl rollout status "deploy/$ns" --timeout 300s',
+    ' }',
+  ]),
+  changed('src/Limits.cs', [
+    '@@ -3,5 +3,5 @@ namespace Acme.Inference;',
+    ' public static class Limits',
+    ' {',
+    '-    public const int MemoryMb = 8192;',
+    '+    public const int MemoryMb = 16384; // vLLM needs room for the KV cache',
+    '     public static string Describe() => $"{MemoryMb} MB";',
+  ]),
+  changed('docs/inference.md', [
+    '@@ -1,6 +1,8 @@',
+    ' # Inference pods',
+    ' ',
+    '-Each pod gets **8 GB** of memory.',
+    '+Each pod gets **16 GB** of memory, for the `vLLM` KV cache.',
+    '+See [the sizing notes](https://example.com/sizing).',
+    ' ',
+    ' - One pod per tenant',
+  ]),
+]
+
 const findings: Finding[] = [
   {
     id: 7,
@@ -509,6 +565,8 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
           patch: ['@@ -10,4 +10,5 @@ image:', '   repository: ghcr.io/acme/shop', '-  tag: 1.4.2', '+  tag: 1.5.0', `+  tenant: t${i}`, '   resources: {}'].join('\n'),
         }))
       }
+      // One file per language the diff colours, and Markdown to render
+      if (args.number === 57) return [...files, ...languageFiles]
       return files
     case 'repos_list':
       return repos
