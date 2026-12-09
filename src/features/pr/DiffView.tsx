@@ -138,8 +138,8 @@ function FindingNote({ id, finding, drafted, draft }: { id: PrId; finding: Findi
   )
 }
 
-/** A comment of yours on this line, not sent yet */
-function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
+/** A comment of yours on this line, or on the whole file, not sent yet */
+export function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState<string | null>(null)
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['drafts', ...prKey(id)] })
@@ -149,7 +149,7 @@ function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
     <div className="flex flex-col gap-1.5 rounded-[12px] bg-card px-3 py-2">
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <span className="font-medium text-foreground">You</span>
-        <span>on {linesText(draft)}</span>
+        <span>on {linesText(draft) || 'the whole file'}</span>
         <span className="rounded bg-[var(--sev-medium)]/15 px-1.5 py-0.5 font-medium text-[var(--sev-medium)]">Pending</span>
         {editing === null && (
           <span className="ml-auto flex gap-1">
@@ -177,7 +177,7 @@ function PendingComment({ id, draft }: { id: PrId; draft: Draft }) {
             value={editing}
             onChange={(e) => setEditing(e.target.value)}
             rows={Math.min(10, Math.max(3, editing.split('\n').length))}
-            aria-label={`Your comment on ${linesText(draft)}`}
+            aria-label={`Your comment on ${linesText(draft) || 'the whole file'}`}
             className="resize-y rounded-[10px] border border-transparent bg-background px-2.5 py-2 text-sm outline-none focus:border-ring"
           />
           <div className="flex justify-end gap-1.5">
@@ -249,7 +249,7 @@ function InlineAnswer({ id, path, line, questionId, draft }: { id: PrId; path: s
 }
 
 /** The comment box under the last selected line. Its text is kept above it, so moving the selection keeps what you typed */
-function Composer({
+export function Composer({
   label,
   text,
   setText,

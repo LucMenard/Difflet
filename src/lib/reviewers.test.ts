@@ -15,6 +15,7 @@ import {
   toggleFavourite,
   toggleGroup,
   toggleMember,
+  toAsk,
   type Book,
 } from './reviewers.ts'
 
@@ -93,4 +94,10 @@ test('says who the host asked, and who it left out', () => {
   assert.equal(requestedLine('GitHub', ['ana', 'bo'], ['bo', 'Ana', 'tom']), 'Review requested on GitHub from ana, bo.')
   assert.equal(requestedLine('GitLab', ['ana', 'bo'], ['ana']), "Review requested on GitLab from ana. GitLab didn't add bo.")
   assert.equal(requestedLine('GitLab', ['bo'], []), "GitLab didn't add bo.")
+})
+
+test('a drop asks each person once, never the author nor anyone already asked', () => {
+  assert.deepEqual(toAsk(['nadia', 'Tom', 'karim', 'tom'], 'Karim', ['NADIA']), ['Tom'])
+  assert.deepEqual(toAsk(['sofia'], null, []), ['sofia'])
+  assert.deepEqual(toAsk(['luc'], 'luc', []), [])
 })

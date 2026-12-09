@@ -639,6 +639,17 @@ fn review_comment(c: &LineComment<'_>) -> Value {
     v
 }
 
+/// A comment on a whole file, as GitHub takes it: on its own, not part of a review
+fn file_comment(head_sha: &str, c: &crate::review::FileComment<'_>) -> Value {
+    json!({ "body": c.body, "commit_id": head_sha, "path": c.path, "subject_type": "file" })
+}
+
+/// Posts a comment on a whole file of the pull request, at the head commit reviewed
+pub async fn comment_on_file(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, c: &crate::review::FileComment<'_>) -> Result<()> {
+    let url = format!("{}/repos/{repo}/pulls/{number}/comments", api.connector.api());
+    api.send(Method::POST, &url, Some(&file_comment(head_sha, c))).await.map(drop)
+}
+
 /// Sends a review in one call: its text, its comments on lines of the pull request's version, and the verdict.
 pub async fn submit(api: &Api<'_>, repo: &str, number: u64, head_sha: &str, verdict: Verdict, text: &str, comments: &[&LineComment<'_>]) -> Result<Option<String>> {
     let event = match verdict {
@@ -961,6 +972,8 @@ mod tests {
     fn places_review_comments_on_sides_and_ranges() {
         let one = LineComment { path: "a.rs", line: 4, body: "x", old_line: None, old_path: None, side: Side::Old, start: None };
         assert_eq!(review_comment(&one), json!({ "path": "a.rs", "line": 4, "side": "LEFT", "body": "x" }));
+        let file = crate::review::FileComment { path: "a.rs", old_path: None, body: "y" };
+        assert_eq!(file_comment("abc", &file), json!({ "body": "y", "commit_id": "abc", "path": "a.rs", "subject_type": "file" }));
         let range = LineComment { side: Side::New, line: 9, start: Some((7, Side::Old)), ..one };
         let v = review_comment(&range);
         assert_eq!((v["start_line"].as_u64(), v["start_side"].as_str(), v["side"].as_str()), (Some(7), Some("LEFT"), Some("RIGHT")));

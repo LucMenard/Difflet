@@ -84,26 +84,37 @@ function FindingCard({
   const fixButton = useRef<HTMLButtonElement>(null)
   const beingFixed = offer?.fix?.item === key
   // Where it can be dropped: what the buttons of this card do, as they stand when the drag starts
+  // Four at most: Show in the diff stays a button of the card
   const targets = (): DropTarget[] => [
-    { id: 'explain', group: 'Sprocket agents', name: 'Explain it', help: 'Why it matters and how to fix it', tone: 'agents', run: onExplain },
-    ...(offer && !dismissed
-      ? [{ id: 'fix', group: 'Sprocket agents', name: 'Ask an agent to fix it', help: 'It changes the checkout: you read the change, then push it', tone: 'agents', off: offer.off, run: () => setFixing(true) } satisfies DropTarget]
-      : []),
+    { id: 'explain', name: 'Explain it', help: 'Why it matters and how to fix it', tone: 'agents', icon: 'explain', sprocket: true, run: onExplain },
     ...(dismissed
-      ? [{ id: 'restore', group: 'Review', name: 'Restore', help: 'Show it among the findings again', tone: 'plain', run: onRestore } satisfies DropTarget]
+      ? [{ id: 'restore', name: 'Restore', help: 'Show it among the findings again', tone: 'plain', icon: 'restore', run: onRestore } satisfies DropTarget]
       : [
           {
             id: 'post',
-            group: 'Review',
             name: 'Add to your review',
             help: withSuggestion ? 'As a comment with its suggested change, published with your review' : 'As a comment on its line, published with your review',
             tone: 'review',
+            icon: 'post',
             off: drafted ? 'Already in your review' : outdated ? 'Outdated: the line it was about changed' : undefined,
             run: () => onPost(withSuggestion),
           } satisfies DropTarget,
-          ...(onShow ? [{ id: 'show', group: 'Review', name: 'Show in the diff', help: where(finding), tone: 'plain', run: onShow } satisfies DropTarget] : []),
-          { id: 'dismiss', group: 'Review', name: 'Dismiss', help: 'Hide it here: you can restore it', tone: 'plain', run: () => onDismiss(null) } satisfies DropTarget,
         ]),
+    ...(offer && !dismissed
+      ? [
+          {
+            id: 'fix',
+            name: 'Ask an agent to fix it',
+            help: 'It changes the checkout: you read the change, then push it',
+            tone: 'change',
+            icon: 'fix',
+            sprocket: true,
+            off: offer.off,
+            run: () => setFixing(true),
+          } satisfies DropTarget,
+        ]
+      : []),
+    ...(dismissed ? [] : [{ id: 'dismiss', name: 'Dismiss', help: 'Hide it here: you can restore it', tone: 'plain', icon: 'dismiss', run: () => onDismiss(null) } satisfies DropTarget]),
   ]
   return (
     <li className={cn('flex flex-col gap-1.5 border-b px-4 py-3 last:border-b-0', dismissed && 'opacity-60', dragging && 'opacity-45')}>

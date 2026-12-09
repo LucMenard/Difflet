@@ -164,3 +164,10 @@ export function requestedLine(host: string, picked: string[], nowAsked: string[]
   const left = picked.filter((l) => !has(nowAsked, l))
   return [got.length ? `Review requested on ${host} from ${got.join(', ')}.` : '', left.length ? `${host} didn't add ${left.join(', ')}.` : ''].filter(Boolean).join(' ')
 }
+
+/** Who a drop on a group or a person asks: each once, never the author, nor anyone already asked */
+export function toAsk(logins: string[], author: string | null, asked: string[]): string[] {
+  const out: string[] = []
+  for (const l of logins) if (!(author && same(l, author)) && !has(asked, l) && !has(out, l)) out.push(l)
+  return out
+}

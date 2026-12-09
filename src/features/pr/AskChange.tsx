@@ -7,7 +7,7 @@ import { api, messageOf, type PrDetail } from '@/lib/api'
 import { changeRequest, changeTitle, defaultWhere, MAX_WORDS, type Where } from '@/lib/askChange'
 import { keyOf } from '@/lib/drag'
 import { prKey, useConnectors } from '@/lib/queries'
-import { useApp } from '@/lib/store'
+import { useApp, type ChangeSeed } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { useFixOffer } from './fixOffer'
 import { prRef, type usePr } from './usePr'
@@ -22,7 +22,7 @@ const chip = (on: boolean) =>
  * read the result and push it or discard it; on the pull request's branch, LeafDiff pushes it once the agent is done.
  * `again`: another change on top of the one waiting, whose agent is done.
  */
-function Dialog({ state, pr, again, close }: { state: PrState; pr: PrDetail; again: boolean; close: () => void }) {
+function Dialog({ state, pr, again, seed, close }: { state: PrState; pr: PrDetail; again: boolean; seed: ChangeSeed; close: () => void }) {
   const queryClient = useQueryClient()
   const offer = useFixOffer()
   const tab = useApp((s) => s.tab)
@@ -30,7 +30,8 @@ function Dialog({ state, pr, again, close }: { state: PrState; pr: PrDetail; aga
   const login = useConnectors().data?.find((c) => c.id === pr.connector)?.login ?? null
   const mine = defaultWhere(pr.author, login) === 'branch'
   const waiting = state.fix.data
-  const [words, setWords] = useState('')
+  // Asked from a comment: its words are the request, yours to change
+  const [words, setWords] = useState(() => (seed.words ?? '').slice(0, MAX_WORDS))
   // Another change goes where the first went
   const [where, setWhere] = useState<Where>(again && waiting ? (waiting.pushWhenDone ? 'branch' : 'local') : defaultWhere(pr.author, login))
   const [notMine, setNotMine] = useState(again && !!waiting?.pushWhenDone && !waiting.mine)
@@ -39,8 +40,9 @@ function Dialog({ state, pr, again, close }: { state: PrState; pr: PrDetail; aga
   const findings = useMemo(() => (state.findings.data ?? []).filter((f) => !gone || !(String(f.id) in gone)), [state.findings.data, gone])
   const threads = useMemo(() => pr.threads.filter((t) => !t.resolved), [pr.threads])
   const notes = useMemo(() => pr.conversation.filter((n) => n.kind !== 'event' && !n.bot && n.body.trim()), [pr.conversation])
-  const file = tab === 'files' ? viewing : null
-  const [ctx, setCtx] = useState({ diff: true, findings: true, conversation: true, file: false })
+  // Asked from a file: the agent keeps to it, unless you untick it
+  const file = seed.file ?? (tab === 'files' ? viewing : null)
+  const [ctx, setCtx] = useState({ diff: true, findings: true, conversation: true, file: !!seed.file })
   const flip = (k: keyof typeof ctx) => setCtx((c) => ({ ...c, [k]: !c[k] }))
 
   const start = useMutation({
@@ -189,6 +191,11 @@ function Dialog({ state, pr, again, close }: { state: PrState; pr: PrDetail; aga
               ))}
           </div>
           {ctx.file && file && <span className="text-xs text-muted-foreground">The agent only edits {file}.</span>}
+          {seed.words !== undefined && (
+            <span className="text-xs text-muted-foreground">
+              The request is {seed.from ? `${seed.from}'s` : 'the'} comment{(seed.words ?? '').length > MAX_WORDS && `, cut to ${MAX_WORDS} characters`}: change it as you like.
+            </span>
+          )}
         </div>
         {(start.error || off) && (
           <p role="alert" className="text-xs text-[var(--sev-high)]">
@@ -214,7 +221,8 @@ export function AskChange({ state, pr }: { state: PrState; pr: PrDetail }) {
   const asking = useApp((s) => s.askingChange)
   const askChange = useApp((s) => s.askChange)
   if (!asking || asking.key !== keyOf(pr)) return null
-  return <Dialog key={`${asking.key}:${asking.again}`} state={state} pr={pr} again={asking.again} close={() => askChange(null)} />
+  const { key, again, ...seed } = asking
+  return <Dialog key={`${key}:${again}:${seed.file ?? ''}:${seed.words ?? ''}`} state={state} pr={pr} again={again} seed={seed} close={() => askChange(null)} />
 }
 
 /** The button that opens it: only with Sprocket, on an open pull request of the repository itself */

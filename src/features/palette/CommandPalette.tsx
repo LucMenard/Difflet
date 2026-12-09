@@ -5,20 +5,24 @@ import {
   GitPullRequest,
   LayoutGrid,
   LayoutList,
+  ListFilter,
   MessageCircleQuestion,
+  MessageSquarePlus,
   Moon,
   PanelLeft,
+  Pencil,
   RefreshCw,
   Search,
   Send,
   Settings,
   Sparkles,
   Sun,
+  UserPlus,
   type LucideIcon,
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Spinner } from '@/components/Spinner'
-import { useStartReview, usePr } from '@/features/pr/usePr'
+import { useFixOfferFor, useStartReview, usePr } from '@/features/pr/usePr'
 import { messageOf, type ListPart, type PrId, type PrSummary } from '@/lib/api'
 import { useLayout } from '@/lib/layout'
 import { setTheme, useTheme } from '@/lib/theme'
@@ -239,6 +243,8 @@ function PaletteForPr({ id, onClose }: { id: PrId; onClose: () => void }) {
   const openSubmit = useApp((s) => s.openSubmit)
   const setTab = useApp((s) => s.setTab)
   const tab = useApp((s) => s.tab)
+  const viewing = useApp((s) => s.viewingFile)
+  const offer = useFixOfferFor(state, pr)
   const prGroup = usePrGroup()
   const general = useGeneralCommands()
 
@@ -261,6 +267,21 @@ function PaletteForPr({ id, onClose }: { id: PrId; onClose: () => void }) {
       actions.push({ id: 'explain', title: 'Explain this pull request', sub: 'Ask an agent about it as a whole', icon: MessageCircleQuestion, run: () => explain({ kind: 'pr' }) })
     }
     if (open) actions.push({ id: 'submit', title: 'Publish review…', sub: 'Publish your comments, approve or request changes', icon: Send, run: () => openSubmit('comment') })
+    // What a drop does, from the keyboard too
+    const app = useApp.getState
+    if (open && !pr.crossRepository && offer && !offer.off) {
+      actions.push({ id: 'change', title: 'Ask for a change…', sub: 'An agent edits the code, here or on the branch', icon: Pencil, run: () => app().askChange(pr) })
+      if (tab === 'files' && viewing)
+        actions.push({ id: 'change-file', title: `Ask for a change to ${viewing.split('/').pop()}…`, sub: 'The agent only edits this file', icon: Pencil, run: () => app().askChange(pr, false, { file: viewing }) })
+    }
+    if (open) {
+      actions.push(
+        { id: 'reviewers', title: 'Request a review…', sub: 'From a group, a favourite or someone else', icon: UserPlus, run: () => app().openReviewers(pr) },
+        { id: 'status', title: 'Set the status…', sub: 'Your status, by hand or automatic', icon: ListFilter, run: () => app().openStatusMenu(pr) },
+      )
+      if (tab === 'files' && viewing)
+        actions.push({ id: 'comment-file', title: `Comment on ${viewing.split('/').pop()}`, sub: 'A comment on the whole file, published with your review', icon: MessageSquarePlus, run: () => app().commentOnFile(viewing) })
+    }
     actions.push(
       tab === 'files'
         ? { id: 'overview', title: 'Show the overview', icon: LayoutList, run: () => setTab('overview') }
