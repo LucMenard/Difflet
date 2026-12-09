@@ -8,7 +8,7 @@ import { api, inTauri, messageOf, type Fix, type FixChange, type PrDetail, type 
 import { keyOf } from '@/lib/drag'
 import { isChange } from '@/lib/askChange'
 import { commitMessageFor, patchKinds, type PatchLine } from '@/lib/fixing'
-import { isActive, prKey, useFixChange } from '@/lib/queries'
+import { isActive, prKey, useFixChange, usePushedChange } from '@/lib/queries'
 import { JOB_COLORS, lastOutput, stepsOf } from '@/lib/runs'
 import { useApp } from '@/lib/store'
 import { cn } from '@/lib/utils'
@@ -162,6 +162,38 @@ function Files({ change }: { change: FixChange }) {
   )
 }
 
+/** The commit a change was pushed as, read from the checkout when asked: its files, then its diff */
+function PushedDiff({ id, sha }: { id: PrState['id']; sha: string }) {
+  const change = usePushedChange(id, sha, true)
+  if (change.isPending) return <Spinner className="size-5" label="Reading the change" />
+  if (change.error)
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2 text-sm text-[var(--sev-high)]">
+        {messageOf(change.error)}
+        <Button size="xs" variant="outline" className="ml-auto" disabled={change.isFetching} onClick={() => void change.refetch()}>
+          Retry
+        </Button>
+      </p>
+    )
+  if (change.data.files.length === 0) return <p className="text-sm text-muted-foreground">The commit changes nothing.</p>
+  return (
+    <div className="flex flex-col gap-2">
+      <Files change={change.data} />
+      <Patch text={change.data.patch} />
+      {change.data.cut && <p className="text-xs text-muted-foreground">The change is long: its end isn't shown here.</p>}
+    </div>
+  )
+}
+
+/** The button that shows or hides the diff of a pushed change */
+function DiffToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <Button size="sm" variant={open ? 'ghost' : 'outline'} aria-expanded={open} onClick={onToggle}>
+      {open ? 'Hide the diff' : 'Review diff'}
+    </Button>
+  )
+}
+
 const STATES: Record<string, string> = {
   running: 'An agent is working',
   waiting: 'Needs you in Sprocket',
@@ -260,18 +292,28 @@ function FixCard({ state, pr, fix }: { state: PrState; pr: PrDetail; fix: Fix })
         ? `${data.blocked} LeafDiff doesn't push what it can't show: read it in the checkout and push it yourself, or discard it.`
         : null
   const error = push.error ?? discard.error ?? stop.error ?? close.error
+  const [showDiff, setShowDiff] = useState(false)
 
   let body
   if (fix.pushedSha) {
     body = (
-      <div className="flex flex-wrap items-center gap-2 px-4 py-3 text-sm">
-        <span className="min-w-0 flex-1">
-          Pushed as <span className="font-mono text-xs">{fix.pushedSha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pr.headRef}</span> once the agent was done. Review the
-          pull request again to check it.
-        </span>
-        <Button size="sm" variant="outline" disabled={close.isPending} onClick={() => close.mutate()}>
-          Close
-        </Button>
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1">
+            Pushed as <span className="font-mono text-xs">{fix.pushedSha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pr.headRef}</span> once the agent was done. Review
+            its diff, or the pull request again, to check it.
+          </span>
+          <DiffToggle open={showDiff} onToggle={() => setShowDiff((v) => !v)} />
+          <Button size="sm" variant="outline" disabled={close.isPending} onClick={() => close.mutate()}>
+            Close
+          </Button>
+        </div>
+        {showDiff && <PushedDiff id={state.id} sha={fix.pushedSha} />}
+        {close.error && (
+          <p role="alert" className="text-sm text-[var(--sev-high)]">
+            {messageOf(close.error)}
+          </p>
+        )}
       </div>
     )
   } else if (pushing) {
@@ -491,17 +533,23 @@ export function FixSection({ state, pr }: { state: PrState; pr: PrDetail }) {
   const key = keyOf(state.id)
   const pushed = useApp((s) => (s.fixPushed?.key === key ? s.fixPushed : null))
   const setPushed = useApp((s) => s.setFixPushed)
+  const [showDiff, setShowDiff] = useState<string | null>(null)
   if (fix) return <FixCard key={fix.at} state={state} pr={pr} fix={fix} />
   if (!pushed) return null
+  const open = showDiff === pushed.sha
   return (
-    <p role="status" className="flex flex-wrap items-center gap-2 rounded-[14px] bg-muted px-4 py-2 text-sm">
-      <span>
-        Pushed <span className="font-mono text-xs">{pushed.sha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pushed.branch}</span>. The pull request has a new commit: review it again
-        to check the fix.
-      </span>
-      <Button size="xs" variant="ghost" className="ml-auto" onClick={() => setPushed(null)}>
-        Close
-      </Button>
-    </p>
+    <div role="status" className="flex flex-col gap-3 rounded-[14px] bg-muted px-4 py-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">
+          Pushed <span className="font-mono text-xs">{pushed.sha.slice(0, 7)}</span> to <span className="font-mono text-xs">{pushed.branch}</span>. The pull request has a new commit: review it
+          again to check the fix.
+        </span>
+        <DiffToggle open={open} onToggle={() => setShowDiff(open ? null : pushed.sha)} />
+        <Button size="xs" variant="ghost" onClick={() => setPushed(null)}>
+          Close
+        </Button>
+      </div>
+      {open && <PushedDiff id={state.id} sha={pushed.sha} />}
+    </div>
   )
 }

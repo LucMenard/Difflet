@@ -825,6 +825,8 @@ export async function answer(command: string, args: Record<string, unknown>): Pr
       if (param('fix') === 'empty') return { files: [], patch: '', cut: false, committed: false, mark: 'm0', blocked: null, folder: FIX_CHANGE.folder }
       if (param('fix') === 'binary') return { ...FIX_CHANGE, blocked: "It has content that isn't text, which can't be shown here." }
       return FIX_CHANGE
+    case 'fix_pushed_change':
+      return { ...FIX_CHANGE, mark: `pushed:${args.sha}` }
     case 'fix_push': {
       if (args.mark !== FIX_CHANGE.mark) throw { kind: 'changed', message: 'The change is no longer the one shown: read it again before pushing' }
       fixes.delete(`${args.repo}#${args.number}`)
