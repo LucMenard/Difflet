@@ -519,6 +519,8 @@ export const api = {
     again?: boolean
   }) => call<Run>('fix_start', { fix }),
   fixChange: (id: PrId) => call<FixChange>('fix_change', { ...id }),
+  /** The commit a change was pushed as, read from the checkout */
+  fixPushedChange: (id: PrId, sha: string) => call<FixChange>('fix_pushed_change', { ...id, sha }),
   /** Commits the change shown (`mark`) and pushes it to the pull request's branch */
   fixPush: (id: PrId, message: string, mark: string) => call<Pushed>('fix_push', { ...id, message, mark }),
   fixDiscard: (id: PrId) => call<void>('fix_discard', { ...id }),

@@ -119,10 +119,28 @@ fn diff(path: &Path, more: &[&str]) -> Result<String> {
 pub(crate) fn change_of(path: &Path, base: &str) -> Result<Change> {
     // New files count too: git is told of them without their content, so the diff shows them
     git(path, &["add", "--intent-to-add", "--", "."]).map_err(git_error)?;
-    let counts = diff(path, &["--numstat", base, "--"])?;
-    let names = diff(path, &["--name-status", base, "--"])?;
-    let raw = diff(path, &["--raw", base, "--"])?;
-    let full = diff(path, &[base, "--"])?;
+    let head = git(path, &["rev-parse", "HEAD"]).map_err(git_error)?;
+    Ok(Change { committed: !head.eq_ignore_ascii_case(base), ..change_in(path, &[base])? })
+}
+
+/// One commit of the checkout against its parent: a change as it was pushed.
+fn commit_change(path: &Path, sha: &str) -> Result<Change> {
+    let parent = format!("{sha}^");
+    change_in(path, &[&parent, sha])
+}
+
+/// What changed between the commits in `range` (one: against the checkout as it stands)
+fn change_in(path: &Path, range: &[&str]) -> Result<Change> {
+    let with = |what: &[&str]| {
+        let mut args = what.to_vec();
+        args.extend_from_slice(range);
+        args.push("--");
+        diff(path, &args)
+    };
+    let counts = with(&["--numstat"])?;
+    let names = with(&["--name-status"])?;
+    let raw = with(&["--raw"])?;
+    let full = with(&[])?;
     let status_of = |file: &str| {
         let letter = names.lines().find_map(|l| l.split_once('\t').filter(|(_, p)| *p == file).map(|(s, _)| s)).unwrap_or("M");
         match letter.chars().next() {
@@ -139,7 +157,6 @@ pub(crate) fn change_of(path: &Path, base: &str) -> Result<Change> {
             Some(ChangedFile { path: file.to_string(), status: status_of(file).to_string(), additions: added.parse().ok(), deletions: removed.parse().ok() })
         })
         .collect();
-    let head = git(path, &["rev-parse", "HEAD"]).map_err(git_error)?;
     let cut = full.len() > MAX_PATCH;
     // `:100644 160000 …`: a repository inside the repository, of which a diff shows a commit's name and nothing else
     let gitlink = raw.lines().any(|l| l.split_whitespace().take(2).any(|mode| mode.trim_start_matches(':') == "160000"));
@@ -164,7 +181,7 @@ pub(crate) fn change_of(path: &Path, base: &str) -> Result<Change> {
     if patch.contains('\0') {
         patch = patch.replace('\0', "\u{2400}");
     }
-    Ok(Change { files, patch, cut, committed: !head.eq_ignore_ascii_case(base), mark: mark_of(&full), blocked: blocked.map(str::to_string), folder: String::new() })
+    Ok(Change { files, patch, cut, committed: false, mark: mark_of(&full), blocked: blocked.map(str::to_string), folder: String::new() })
 }
 
 fn push_error(e: String) -> AppError {
@@ -453,6 +470,24 @@ pub async fn fix_change(http: tauri::State<'_, SprocketHttp>, db: tauri::State<'
         let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let path = checkout_of(Path::new(&clone), &connector, &repo, number)?.ok_or_else(gone)?;
         Ok(Change { folder: path.to_string_lossy().replace('/', "\\"), ..change_of(&path, &fix.base_sha)? })
+    })
+    .await
+}
+
+/// The commit a change was pushed as, to read once it is: from the pull request's checkout, where it was made.
+#[tauri::command]
+pub async fn fix_pushed_change(db: tauri::State<'_, Db>, connector: String, repo: String, number: u64, sha: String) -> Result<Change> {
+    let connector = connector_for(&db, &connector, &repo, number)?;
+    check_sha(&sha)?;
+    let clone = clone_of(&db, &connector, &repo)?;
+    blocking(move || {
+        let _one_at_a_time = GIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let path = checkout_of(Path::new(&clone), &connector, &repo, number)?.ok_or_else(gone)?;
+        let here = git(&path, &["cat-file", "-e", &format!("{sha}^{{commit}}")]).is_ok();
+        if !here {
+            return Err(AppError::new("notFound", "The checkout no longer has this commit: read it on the pull request"));
+        }
+        Ok(Change { folder: path.to_string_lossy().replace('/', "\\"), ..commit_change(&path, &sha)? })
     })
     .await
 }
@@ -784,6 +819,11 @@ mod tests {
         assert_eq!(run(&origin, &["show", "feature:new file.txt"]), "hello");
         assert!(git(&origin, &["show", "feature:build.log"]).is_err());
         assert!(!marker.exists(), "a hook of the repository ran while committing or pushing: {:?}", std::fs::read_to_string(&marker));
+        // Its diff, read once pushed: the commit against its parent, the agent's history left out
+        let shown = commit_change(&path, &pushed).unwrap();
+        assert_eq!(shown.files, change.files);
+        assert_eq!(shown.mark, change.mark);
+        assert!(!shown.committed && shown.blocked.is_none());
         // Nothing changed since: nothing to push
         assert_eq!(commit_and_push(&path, &pushed, &pushed, "feature", "x").unwrap_err().kind, "nothing");
         // Asked again from the commit it started from, as after an answer that got lost: the branch has moved on

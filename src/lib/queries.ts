@@ -190,6 +190,11 @@ export function useFixChange(id: PrId, enabled: boolean, stamp: string) {
   return useQuery({ queryKey: ['fix-change', ...prKey(id), stamp], queryFn: () => api.fixChange(id), enabled, retry: false, staleTime: 0 })
 }
 
+/** The commit a change was pushed as: it doesn't change, so it is read once */
+export function usePushedChange(id: PrId, sha: string, enabled: boolean) {
+  return useQuery({ queryKey: ['fix-pushed', ...prKey(id), sha], queryFn: () => api.fixPushedChange(id, sha), enabled, retry: false, staleTime: Infinity })
+}
+
 /** A run's findings, read again when its count changes (lists of runs carry only the count) */
 export function useFindings(run: Run | undefined) {
   return useQuery({

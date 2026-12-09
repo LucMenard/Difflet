@@ -108,6 +108,7 @@ pub fn run() {
             fix::fix_get,
             fix::fix_start,
             fix::fix_change,
+            fix::fix_pushed_change,
             fix::fix_push,
             fix::fix_discard,
             fix::fix_close,
