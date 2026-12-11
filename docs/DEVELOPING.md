@@ -35,7 +35,7 @@ commits pushed straight to `main` aren't checked.
 ## Releasing
 
 Work lands on `main`; `release` is production. Pushing to `release` is what releases. It works as in
-[Sprocket](https://github.com/LucMenard/Sprocket/blob/main/docs/DEVELOPING.md).
+[Sprocket](https://github.com/lmenard-chaps/Sprocket/blob/main/docs/DEVELOPING.md).
 
 **Once, before the first release:**
 

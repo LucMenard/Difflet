@@ -1,16 +1,16 @@
 # LeafDiff
 
-[![Latest release](https://img.shields.io/github/v/release/LucMenard/Difflet)](https://github.com/LucMenard/Difflet/releases/latest)
-[![CI](https://github.com/LucMenard/Difflet/actions/workflows/ci.yml/badge.svg)](https://github.com/LucMenard/Difflet/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/lmenard-chaps/LeafDiff)](https://github.com/lmenard-chaps/LeafDiff/releases/latest)
+[![CI](https://github.com/lmenard-chaps/LeafDiff/actions/workflows/ci.yml/badge.svg)](https://github.com/lmenard-chaps/LeafDiff/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **LeafDiff is a desktop client for reviewing pull requests with Claude agents.**
 
 Every pull request that waits on you, from GitHub, GitHub Enterprise and GitLab, in one list. Read the diff, comment on
-lines, and let [Sprocket](https://github.com/LucMenard/Sprocket)'s agents review, explain and fix. Nothing is posted or
+lines, and let [Sprocket](https://github.com/lmenard-chaps/Sprocket)'s agents review, explain and fix. Nothing is posted or
 pushed until you click.
 
-Website: <https://lucmenard.github.io/Difflet/> · Windows only for now.
+Website: <https://lmenard-chaps.github.io/LeafDiff/> · Windows only for now.
 
 ![LeafDiff's pull request view: description, agent review and findings](site/img/pull-request-light.png)
 
@@ -28,11 +28,11 @@ tokens and the rest of what Difflet kept. Difflet's own copies stay where they a
 
 ## Install
 
-1. Download the installer from the [latest release](https://github.com/LucMenard/Difflet/releases/latest) and run it.
+1. Download the installer from the [latest release](https://github.com/lmenard-chaps/LeafDiff/releases/latest) and run it.
 2. In Settings › Accounts, add a connector for each account and host, with a token.
 3. In Settings › Repositories, link each repository to its clone on your computer.
 
-For agent reviews, also install [Sprocket](https://github.com/LucMenard/Sprocket). Without it LeafDiff is a pull request
+For agent reviews, also install [Sprocket](https://github.com/lmenard-chaps/Sprocket). Without it LeafDiff is a pull request
 client and nothing more. Installed apps update themselves: a band under the title bar offers each new version.
 
 Tokens and details for each host: [docs/REFERENCE.md](docs/REFERENCE.md#setting-it-up).

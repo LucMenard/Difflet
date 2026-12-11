@@ -102,7 +102,7 @@
     <a href="#safe">Safety</a>
     <a href="#start">Get started</a>
     <a href="#releases">Releases</a>
-    <a href="https://github.com/LucMenard/Difflet">GitHub</a>
+    <a href="https://github.com/lmenard-chaps/LeafDiff">GitHub</a>
   </nav>
 </div></header>
 
@@ -111,8 +111,8 @@
   <p class="eyebrow">Pull requests · Claude agents · Windows · Open source</p>
   <h1>Review with a second pair of eyes.</h1>
   <p class="lead">LeafDiff puts every pull request that waits on you in one list, from GitHub and GitLab. Read the diff, comment on lines, and let agents review, explain and fix. You decide what gets posted.</p>
-  <a id="download" class="btn primary" href="https://github.com/LucMenard/Difflet/releases/latest">Download for Windows</a>
-  <a class="btn ghost" href="https://github.com/LucMenard/Difflet">View the source</a>
+  <a id="download" class="btn primary" href="https://github.com/lmenard-chaps/LeafDiff/releases/latest">Download for Windows</a>
+  <a class="btn ghost" href="https://github.com/lmenard-chaps/LeafDiff">View the source</a>
   <div class="meta" id="version">Free, MIT-licensed. Windows 10 and 11. Agent reviews need Sprocket.</div>
 
   <div class="shots">
@@ -196,10 +196,10 @@
   <ol class="steps" style="text-align:left">
     <li><strong>Download and install</strong>Run the installer from the latest release.</li>
     <li><strong>Add a connector</strong>In Settings › Accounts, add your GitHub or GitLab account with a token.</li>
-    <li><strong>Link your repositories</strong>In Settings › Repositories, point each one at its clone. Install <a href="https://github.com/LucMenard/Sprocket">Sprocket</a> too, for agent reviews.</li>
+    <li><strong>Link your repositories</strong>In Settings › Repositories, point each one at its clone. Install <a href="https://github.com/lmenard-chaps/Sprocket">Sprocket</a> too, for agent reviews.</li>
   </ol>
-  <a id="download2" class="btn primary" href="https://github.com/LucMenard/Difflet/releases/latest">Download for Windows</a>
-  <a class="btn ghost" href="https://github.com/LucMenard/Difflet/blob/main/docs/REFERENCE.md#setting-it-up">Setup details</a>
+  <a id="download2" class="btn primary" href="https://github.com/lmenard-chaps/LeafDiff/releases/latest">Download for Windows</a>
+  <a class="btn ghost" href="https://github.com/lmenard-chaps/LeafDiff/blob/main/docs/REFERENCE.md#setting-it-up">Setup details</a>
 </div></section>
 
 <section><div class="wrap">
@@ -216,18 +216,18 @@
   <p class="label">Releases</p>
   <h2>What's new.</h2>
   <ul class="releases" id="release-list"><li>Loading…</li></ul>
-  <p><a href="https://github.com/LucMenard/Difflet/releases">All releases and notes on GitHub</a></p>
+  <p><a href="https://github.com/lmenard-chaps/LeafDiff/releases">All releases and notes on GitHub</a></p>
 </div></section>
 </main>
 
 <footer><div class="wrap">
   <ul>
-    <li><a href="https://github.com/LucMenard/Difflet">Source code</a></li>
-    <li><a href="https://github.com/LucMenard/Difflet/releases">Releases</a></li>
-    <li><a href="https://github.com/LucMenard/Difflet/issues/new/choose">Report a problem</a></li>
-    <li><a href="https://github.com/LucMenard/Difflet/blob/main/docs/REFERENCE.md">Reference</a></li>
-    <li><a href="https://github.com/LucMenard/Difflet/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
-    <li><a href="https://github.com/LucMenard/Difflet/blob/main/LICENSE">MIT license</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff">Source code</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff/releases">Releases</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff/issues/new/choose">Report a problem</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff/blob/main/docs/REFERENCE.md">Reference</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+    <li><a href="https://github.com/lmenard-chaps/LeafDiff/blob/main/LICENSE">MIT license</a></li>
   </ul>
   <p>This page sets no cookies and runs no analytics. It asks GitHub only for the list of releases.</p>
   <p>© 2026 Luc Menard. Set in Geist and Geist Mono (SIL Open Font License).</p>
@@ -243,7 +243,7 @@
     });
   });
 
-  var api = 'https://api.github.com/repos/LucMenard/Difflet/releases?per_page=8';
+  var api = 'https://api.github.com/repos/lmenard-chaps/LeafDiff/releases?per_page=8';
   fetch(api, { headers: { Accept: 'application/vnd.github+json' } })
     .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (list) {
@@ -268,7 +268,7 @@
     })
     .catch(function () {
       document.getElementById('release-list').innerHTML =
-        '<li><a href="https://github.com/LucMenard/Difflet/releases">See the releases on GitHub</a></li>';
+        '<li><a href="https://github.com/lmenard-chaps/LeafDiff/releases">See the releases on GitHub</a></li>';
     });
 })();
 </script>
