@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LeafDiff: review pull requests with Claude agents</title>
+<meta name="description" content="LeafDiff is a Windows app for reviewing GitHub and GitLab pull requests, with Claude agents that review, explain and fix through Sprocket. Nothing is posted until you click.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+  @font-face { font-family: "Geist"; src: url("fonts/geist-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Geist Mono"; src: url("fonts/geist-mono-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  :root {
+    --bg: #f8faf8; --fg: #14211c; --muted: #5d6e66; --card: #ffffff; --line: #dde7e1; --soft: #eef4f0;
+    --accent: #16705a; --accent-fg: #f1fbf7; --code: #14211c; --code-fg: #e3f3ec;
+    --shadow: 0 30px 70px -30px rgba(10, 40, 30, .35), 0 8px 20px -10px rgba(10, 40, 30, .18);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0c1210; --fg: #e8f3ee; --muted: #9db2a8; --card: #131c18; --line: #243029; --soft: #17211c;
+      --accent: #3ec9a0; --accent-fg: #07201a; --code: #070b09; --shadow: 0 30px 70px -30px #000, 0 8px 20px -10px #000; }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.65 "Geist", system-ui, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  code, pre, .mono { font-family: "Geist Mono", ui-monospace, Consolas, monospace; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+  .nav { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--bg) 85%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  .nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; color: var(--fg); text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  .nav nav a { margin-left: 22px; color: var(--muted); text-decoration: none; font-size: 15px; }
+  .nav nav a:hover { color: var(--accent); }
+
+  .hero { text-align: center; padding: 72px 0 24px; }
+  .eyebrow { font-family: "Geist Mono", monospace; font-size: 13px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 18px; }
+  h1 { font-size: clamp(44px, 8vw, 84px); line-height: 1; margin: 0 0 22px; letter-spacing: -0.04em; font-weight: 700; }
+  .lead { font-size: 21px; color: var(--muted); max-width: 640px; margin: 0 auto 30px; }
+  .btn { display: inline-block; padding: 13px 24px; border-radius: 12px; font-weight: 600; text-decoration: none; font-size: 16px; }
+  .btn.primary { background: var(--accent); color: var(--accent-fg); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--fg); background: var(--card); margin-left: 8px; }
+  .meta { margin-top: 16px; font-size: 14px; color: var(--muted); }
+
+  .shots { margin: 48px auto 0; max-width: 1040px; }
+  .tabs { display: flex; justify-content: center; gap: 6px; margin-bottom: 18px; flex-wrap: wrap; }
+  .tabs button { font: inherit; font-size: 15px; border: 1px solid var(--line); background: var(--card); color: var(--muted); padding: 7px 16px; border-radius: 999px; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+  .frame { border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); border: 1px solid var(--line); background: var(--card); }
+  .frame img { display: block; width: 100%; height: auto; }
+  .caption { margin: 14px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+  .shots figure { margin: 0; } .shots figure[hidden] { display: none; }
+
+  section { padding: 72px 0; }
+  .label { font-family: "Geist Mono", monospace; font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); margin: 0 0 10px; }
+  h2 { font-size: clamp(30px, 4.5vw, 44px); line-height: 1.1; margin: 0 0 16px; letter-spacing: -0.03em; }
+  .feature { display: grid; gap: 40px; grid-template-columns: 1fr; align-items: center; }
+  @media (min-width: 900px) {
+    .feature { grid-template-columns: 5fr 7fr; }
+    .feature.flip { grid-template-columns: 7fr 5fr; } .feature.flip .copy { order: 2; }
+  }
+  .copy p { color: var(--muted); margin: 0 0 14px; }
+  .copy ul { color: var(--muted); padding-left: 20px; margin: 0; } .copy li { margin-bottom: 6px; }
+  .band { background: var(--soft); border-block: 1px solid var(--line); }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); margin-top: 28px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; }
+  .card .tag { font-family: "Geist Mono", monospace; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); }
+  .card h3 { margin: 6px 0 6px; font-size: 18px; letter-spacing: -0.01em; }
+  .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
+  code { background: var(--soft); padding: 1px 6px; border-radius: 6px; font-size: .9em; }
+  pre { background: var(--code); color: var(--code-fg); padding: 20px; border-radius: 14px; overflow-x: auto; font-size: 14px; line-height: 1.55; margin: 0; }
+  pre code { background: none; padding: 0; }
+
+  ol.steps { counter-reset: s; list-style: none; padding: 0; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); margin: 28px 0 28px; }
+  ol.steps li { counter-increment: s; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 22px; color: var(--muted); }
+  ol.steps li::before { content: counter(s); display: block; font-family: "Geist Mono", monospace; color: var(--accent); font-size: 22px; font-weight: 700; margin-bottom: 4px; }
+  ol.steps strong { color: var(--fg); display: block; font-size: 18px; margin-bottom: 4px; }
+  .center { text-align: center; }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+  th, td { text-align: left; padding: 14px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { width: 24%; font-weight: 600; } td { color: var(--muted); }
+
+  details { border-bottom: 1px solid var(--line); padding: 16px 0; }
+  summary { cursor: pointer; font-weight: 600; font-size: 18px; }
+  details p { color: var(--muted); margin: 10px 0 0; }
+
+  .releases { list-style: none; padding: 0; margin: 20px 0 0; }
+  .releases li { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .releases span { color: var(--muted); font-size: 14px; }
+
+  footer { padding: 40px 0 64px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  footer ul { list-style: none; padding: 0; margin: 0 0 16px; display: flex; flex-wrap: wrap; gap: 8px 22px; }
+  footer p { margin: 4px 0; }
+</style>
+</head>
+<body>
+<header class="nav"><div class="wrap">
+  <a class="brand" href="#"><img src="logo.svg" alt="">LeafDiff</a>
+  <nav>
+    <a href="#what">What it does</a>
+    <a href="#safe">Safety</a>
+    <a href="#start">Get started</a>
+    <a href="#releases">Releases</a>
+    <a href="https://github.com/LucMenard/Difflet">GitHub</a>
+  </nav>
+</div></header>
+
+<main>
+<div class="wrap hero">
+  <p class="eyebrow">Pull requests · Claude agents · Windows · Open source</p>
+  <h1>Review with a second pair of eyes.</h1>
+  <p class="lead">LeafDiff puts every pull request that waits on you in one list, from GitHub and GitLab. Read the diff, comment on lines, and let agents review, explain and fix. You decide what gets posted.</p>
+  <a id="download" class="btn primary" href="https://github.com/LucMenard/Difflet/releases/latest">Download for Windows</a>
+  <a class="btn ghost" href="https://github.com/LucMenard/Difflet">View the source</a>
+  <div class="meta" id="version">Free, MIT-licensed. Windows 10 and 11. Agent reviews need Sprocket.</div>
+
+  <div class="shots">
+    <div class="tabs" role="tablist" aria-label="Screens">
+      <button role="tab" aria-selected="true" data-shot="reviews">Reviews</button>
+      <button role="tab" aria-selected="false" data-shot="pull-request">Pull request</button>
+      <button role="tab" aria-selected="false" data-shot="files">Files</button>
+    </div>
+    <figure data-shot="reviews"><div class="frame"><picture><source srcset="img/reviews-dark.png" media="(prefers-color-scheme: dark)"><img src="img/reviews-light.png" alt="Pull requests on a board by review stage" width="2160" height="1050"></picture></div><figcaption class="caption">Reviews: every pull request that waits on you, by where it stands.</figcaption></figure>
+    <figure data-shot="pull-request" hidden><div class="frame"><picture><source srcset="img/pull-request-dark.png" media="(prefers-color-scheme: dark)"><img src="img/pull-request-light.png" alt="A pull request with its description, an agent waiting for an answer, and the agent review" width="2160" height="1725" loading="lazy"></picture></div><figcaption class="caption">The pull request: checks, description, the agents' review and its findings.</figcaption></figure>
+    <figure data-shot="files" hidden><div class="frame"><picture><source srcset="img/files-dark.png" media="(prefers-color-scheme: dark)"><img src="img/files-light.png" alt="A diff with a finding and review threads under their lines" width="2160" height="1500" loading="lazy"></picture></div><figcaption class="caption">Files: the diff, with findings and threads under the lines they are about.</figcaption></figure>
+    <p class="caption">Screenshots of LeafDiff with made-up pull requests.</p>
+  </div>
+</div>
+
+<section id="what"><div class="wrap">
+  <div class="feature">
+    <div class="copy">
+      <p class="label">The list</p>
+      <h2>Everything waiting on you, in one place.</h2>
+      <p>GitHub, GitHub Enterprise, GitLab and self-hosted GitLab, from every account at once. Four tabs: To review, Mine, All and Done, grouped by repository.</p>
+      <p>Each row says where its pull request stands with an icon (conflict, changes requested, pending, approved, mergeable, draft) and a second one for its CI. LeafDiff doesn't guess what a host doesn't say.</p>
+    </div>
+    <div class="frame"><picture><source srcset="img/reviews-dark.png" media="(prefers-color-scheme: dark)"><img src="img/reviews-light.png" alt="Pull requests on a board" width="2160" height="1050" loading="lazy"></picture></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <div class="feature flip">
+    <div class="copy">
+      <p class="label">The review</p>
+      <h2>Comment on the line, send when ready.</h2>
+      <p>Click a line, or Shift+click a range, to comment or suggest a change. Review threads show in full under their lines, with Reply right there. Mark files as viewed as you go.</p>
+      <p>Comments stay drafts. Comment, Request changes or Approve opens a dialog where you tick what to send.</p>
+    </div>
+    <div class="frame"><picture><source srcset="img/files-dark.png" media="(prefers-color-scheme: dark)"><img src="img/files-light.png" alt="A diff with threads and a finding" width="2160" height="1500" loading="lazy"></picture></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="feature">
+    <div class="copy">
+      <p class="label">Agents</p>
+      <h2>Let Sprocket's agents do the first pass.</h2>
+      <p><strong>Review with Sprocket</strong> checks out the pull request and starts a review workflow. Findings show in the Overview and under their lines. Publish one to your review, talk about it, or dismiss it.</p>
+      <p><strong>Explain</strong> answers a question about a finding, a file or the lines you selected. The agent only reads.</p>
+      <p><strong>Fix</strong> asks an agent to change the code. You approve each change in Sprocket, read it as a diff, and push it as one commit when you say so.</p>
+    </div>
+    <div class="frame"><picture><source srcset="img/pull-request-dark.png" media="(prefers-color-scheme: dark)"><img src="img/pull-request-light.png" alt="The agents' review and findings" width="2160" height="1725" loading="lazy"></picture></div>
+  </div>
+</div></section>
+
+<section class="band"><div class="wrap">
+  <p class="label">And</p>
+  <h2>The small things.</h2>
+  <div class="grid">
+    <div class="card"><span class="tag">Filter</span><h3>Find it fast</h3><p>Narrow by text, CI, status, repository, label or author. Order by update, repository or CI. LeafDiff remembers your tab, filters and what is folded.</p></div>
+    <div class="card"><span class="tag">Drop</span><h3>Drag and drop</h3><p>Drag a pull request, a finding, a thread or a file onto what to do with it: a review, Explain, Approve, Dismiss, Reply, Mark as viewed. A drop never posts by itself.</p></div>
+    <div class="card"><span class="tag">Palette</span><h3>Ctrl K</h3><p>Find a pull request, or run an action on the one that is open.</p></div>
+    <div class="card"><span class="tag">Branch</span><h3>Update with merge</h3><p>When a branch is behind its base, add a merge commit from the pull request's page.</p></div>
+    <div class="card"><span class="tag">Hosts</span><h3>Several accounts</h3><p>One connector per account and host, each with its own token, linked to the clones of your repositories.</p></div>
+    <div class="card"><span class="tag">Updates</span><h3>Verified, with a click</h3><p>LeafDiff checks for a new version when it starts. Nothing installs without a click, and each update is verified against a signature first.</p></div>
+  </div>
+</div></section>
+
+<section id="safe"><div class="wrap">
+  <p class="label">Safety</p>
+  <h2>Nothing leaves without you.</h2>
+  <table>
+    <tr><th>Posting</th><td>Comments are drafts, and agents don't post. Reviews, replies and pushes wait for your click.</td></tr>
+    <tr><th>Fixes</th><td>A fix is committed as you, as one commit, and pushed only if the branch hasn't moved. A change LeafDiff can't show whole is not pushed. Not for pull requests from a fork.</td></tr>
+    <tr><th>Agent requests</th><td>An agent asking to run a tool on a pull request waits for your answer, and an answer is never remembered.</td></tr>
+    <tr><th>Other people's code</th><td>For a pull request, Sprocket loads none of the checkout's own settings, hooks or <code>CLAUDE.md</code>.</td></tr>
+    <tr><th>Tokens</th><td>Kept in Windows Credential Manager.</td></tr>
+  </table>
+</div></section>
+
+<section id="start" class="band"><div class="wrap center">
+  <p class="label">Get started</p>
+  <h2>Ready in three steps.</h2>
+  <ol class="steps" style="text-align:left">
+    <li><strong>Download and install</strong>Run the installer from the latest release.</li>
+    <li><strong>Add a connector</strong>In Settings › Accounts, add your GitHub or GitLab account with a token.</li>
+    <li><strong>Link your repositories</strong>In Settings › Repositories, point each one at its clone. Install <a href="https://github.com/LucMenard/Sprocket">Sprocket</a> too, for agent reviews.</li>
+  </ol>
+  <a id="download2" class="btn primary" href="https://github.com/LucMenard/Difflet/releases/latest">Download for Windows</a>
+  <a class="btn ghost" href="https://github.com/LucMenard/Difflet/blob/main/docs/REFERENCE.md#setting-it-up">Setup details</a>
+</div></section>
+
+<section><div class="wrap">
+  <p class="label">Questions</p>
+  <h2>Good to know.</h2>
+  <details><summary>Do I need Sprocket?</summary><p>No. Without it, LeafDiff is a pull request client: the list, the diff and your own review. Agent reviews, findings, Explain and Fix need Sprocket running on the same computer.</p></details>
+  <details><summary>Which hosts work?</summary><p>github.com, GitHub Enterprise (your server, or <code>*.ghe.com</code>), GitLab and self-hosted GitLab. On GitLab, only drafts and conflicts are known in the list, and there is no Request changes.</p></details>
+  <details><summary>What tokens does it need?</summary><p>GitHub: a fine-grained token with Pull requests (read and write), Contents, Metadata and Commit statuses (read), or a classic token with <code>repo</code>. GitLab: a personal access token with <code>api</code>.</p></details>
+  <details><summary>Is it the same as Difflet?</summary><p>Yes. Difflet was renamed LeafDiff after v0.2.0. LeafDiff installs next to it and takes over its connectors and tokens on first start, leaving Difflet's own copies in place.</p></details>
+  <details><summary>Mac or Linux?</summary><p>Not yet. LeafDiff is Windows only for now.</p></details>
+</div></section>
+
+<section id="releases" class="band"><div class="wrap">
+  <p class="label">Releases</p>
+  <h2>What's new.</h2>
+  <ul class="releases" id="release-list"><li>Loading…</li></ul>
+  <p><a href="https://github.com/LucMenard/Difflet/releases">All releases and notes on GitHub</a></p>
+</div></section>
+</main>
+
+<footer><div class="wrap">
+  <ul>
+    <li><a href="https://github.com/LucMenard/Difflet">Source code</a></li>
+    <li><a href="https://github.com/LucMenard/Difflet/releases">Releases</a></li>
+    <li><a href="https://github.com/LucMenard/Difflet/issues/new/choose">Report a problem</a></li>
+    <li><a href="https://github.com/LucMenard/Difflet/blob/main/docs/REFERENCE.md">Reference</a></li>
+    <li><a href="https://github.com/LucMenard/Difflet/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
+    <li><a href="https://github.com/LucMenard/Difflet/blob/main/LICENSE">MIT license</a></li>
+  </ul>
+  <p>This page sets no cookies and runs no analytics. It asks GitHub only for the list of releases.</p>
+  <p>© 2026 Luc Menard. Set in Geist and Geist Mono (SIL Open Font License).</p>
+</div></footer>
+
+<script>
+(function () {
+  var tabs = document.querySelectorAll('.tabs button'), figs = document.querySelectorAll('.shots figure');
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      tabs.forEach(function (x) { x.setAttribute('aria-selected', x === t ? 'true' : 'false'); });
+      figs.forEach(function (f) { f.hidden = f.getAttribute('data-shot') !== t.getAttribute('data-shot'); });
+    });
+  });
+
+  var api = 'https://api.github.com/repos/LucMenard/Difflet/releases?per_page=8';
+  fetch(api, { headers: { Accept: 'application/vnd.github+json' } })
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (list) {
+      list = list.filter(function (r) { return !r.draft && !r.prerelease; });
+      if (!list.length) throw new Error('none');
+      var latest = list[0];
+      var exe = (latest.assets || []).filter(function (a) { return /setup\.exe$/.test(a.name); })[0];
+      if (exe) {
+        document.getElementById('download').href = exe.browser_download_url;
+        document.getElementById('download2').href = exe.browser_download_url;
+      }
+      document.getElementById('version').textContent =
+        'Version ' + latest.tag_name.replace(/^v/, '') + ' · Free, MIT-licensed. Windows 10 and 11. Agent reviews need Sprocket.';
+      var ul = document.getElementById('release-list');
+      ul.textContent = '';
+      list.forEach(function (r) {
+        var li = document.createElement('li'), a = document.createElement('a'), s = document.createElement('span');
+        a.href = r.html_url; a.textContent = r.name || r.tag_name;
+        s.textContent = new Date(r.published_at).toLocaleDateString();
+        li.appendChild(a); li.appendChild(s); ul.appendChild(li);
+      });
+    })
+    .catch(function () {
+      document.getElementById('release-list').innerHTML =
+        '<li><a href="https://github.com/LucMenard/Difflet/releases">See the releases on GitHub</a></li>';
+    });
+})();
+</script>
+</body>
+</html>
